@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
@@ -14,6 +15,7 @@ from app.services.agents import (
     AgentStatus,
     get_agent_orchestrator,
 )
+from app.services.agents.planner import ActionParseError, parse_action_json
 from app.services.agents.policies import AgentBudget, StoppingReason
 from app.services.llm.models import LLMRequest, LLMResponse, LLMUsage
 from app.services.retrieval.models import RetrievedChunk
@@ -143,7 +145,7 @@ def test_adaptive_multi_step_retrieval_and_citation_validation():
     assert "[E1]" in res.report
     assert "[E2]" in res.report
     assert "[E99]" not in res.report
-    assert "[unverified-ref]" in res.report
+    assert "[unsupported-ref: E99]" in res.report
     assert any("E99" in w for w in res.warnings)
     assert "Executive Summary" in res.structured_sections
 
@@ -281,3 +283,41 @@ def test_agents_api_endpoint_auth_and_execution(tmp_path):
             assert body["stopping_reason"] == "insufficient_evidence"
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize(
+    "bad_json",
+    [
+        '{"tool": "execute_python", "code": "import os"}',
+        '{"tool": "search_knowledge", "query": "ok", "workspace_id": "ws_evil"}',
+        '{"tool": "search_knowledge", "query": "' + ("x" * 600) + '"}',
+        '{"tool": "search_knowledge", "query": "ok", "top_k": 99}',
+        "not json at all",
+    ],
+)
+def test_adversarial_action_payloads_rejected(bad_json: str):
+    """Unknown tools, extra fields, oversized queries, and invalid args are rejected."""
+    with pytest.raises(ActionParseError):
+        parse_action_json(bad_json)
+
+
+def test_unsupported_report_without_citations_marked_partial():
+    """A report with zero valid citations when evidence exists is marked PARTIAL."""
+    llm = FakeLLMService(
+        [
+            '{"tool": "search_knowledge", "query": "revenue", "top_k": 1}',
+            '{"tool": "finish"}',
+            "## Executive Summary\nRevenue grew 15% with no citations.",
+        ]
+    )
+    orch = AgentOrchestrator(
+        llm_service=llm,
+        retrieval_service=FakeRetrievalService(_sample_chunks()),
+        metadata_store=_sample_meta(),
+    )
+    res = orch.run(
+        AgentRequest(task="Check revenue", mode=AgentMode.AGENTIC_RESEARCH),
+        workspace_id="ws_alpha_1234",
+    )
+    assert res.status == AgentStatus.PARTIAL
+    assert any("no valid evidence citations" in w for w in res.warnings)

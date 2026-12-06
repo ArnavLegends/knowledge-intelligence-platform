@@ -1,6 +1,7 @@
 """Application configuration loaded from environment variables and .env files."""
 
-from typing import Self
+from dataclasses import dataclass
+from typing import Literal, Self
 
 from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -23,7 +24,8 @@ class Settings(BaseSettings):
     llm_provider: str = "openai"
     llm_model: str = "gpt-4o-mini"
     llm_api_key: str = ""
-    max_upload_bytes: int = 2_097_152
+    max_upload_bytes: int = 10_485_760  # 10 MiB cloud default
+    deployment_profile: Literal["cloud", "local"] = "cloud"
     chunk_size: int = 1000
     chunk_overlap: int = 200
     embedding_provider: str = "openai"
@@ -37,7 +39,7 @@ class Settings(BaseSettings):
     qdrant_collection: str = "knowledge_base"
     qdrant_timeout_seconds: float = 10.0
     max_documents_per_workspace: int = 50
-    max_chunks_per_workspace: int = 1000
+    max_chunks_per_workspace: int = 5000
     retrieval_default_top_k: int = 5
     retrieval_default_threshold: float | None = None
     # Cache configuration
@@ -80,6 +82,61 @@ class Settings(BaseSettings):
 
 
 settings = Settings()
+
+
+@dataclass(frozen=True)
+class CapacityProfile:
+    """Validated resource ceilings for cloud vs local deployment profiles."""
+
+    name: str
+    max_upload_bytes: int
+    max_workspace_bytes: int
+    max_documents: int
+    max_chunks: int
+    max_top_k: int
+    max_evidence_items: int
+    max_input_tokens: int
+    max_output_tokens: int
+    max_agent_rounds: int
+    max_agent_retrievals: int
+    max_agent_deadline_seconds: float
+
+
+CLOUD_PROFILE = CapacityProfile(
+    name="cloud",
+    max_upload_bytes=10 * 1024 * 1024,
+    max_workspace_bytes=50 * 1024 * 1024,
+    max_documents=50,
+    max_chunks=5000,
+    max_top_k=10,
+    max_evidence_items=30,
+    max_input_tokens=16384,
+    max_output_tokens=4096,
+    max_agent_rounds=6,
+    max_agent_retrievals=5,
+    max_agent_deadline_seconds=90.0,
+)
+
+LOCAL_PROFILE = CapacityProfile(
+    name="local",
+    max_upload_bytes=25 * 1024 * 1024,
+    max_workspace_bytes=250 * 1024 * 1024,
+    max_documents=200,
+    max_chunks=20000,
+    max_top_k=20,
+    max_evidence_items=100,
+    max_input_tokens=65536,
+    max_output_tokens=8192,
+    max_agent_rounds=10,
+    max_agent_retrievals=8,
+    max_agent_deadline_seconds=180.0,
+)
+
+
+def get_capacity_profile(settings_obj: Settings | None = None) -> CapacityProfile:
+    """Return the active CapacityProfile for the configured deployment_profile."""
+    active = settings_obj or settings
+    return LOCAL_PROFILE if active.deployment_profile == "local" else CLOUD_PROFILE
 
 
 def get_settings() -> Settings:

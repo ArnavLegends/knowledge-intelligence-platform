@@ -7,6 +7,16 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.agents.blocks import ResponseBlock
+
+
+class ExecutionProfile(StrEnum):
+    """Resource-consumption execution profiles separate from workflow modes."""
+
+    QUICK = "quick"
+    INTELLIGENT = "intelligent"
+    DEEP_RESEARCH = "deep_research"
+
 
 class AgentMode(StrEnum):
     """Supported knowledge intelligence workflow modes."""
@@ -109,8 +119,10 @@ class AgentRequest(BaseModel):
 
     task: str = Field(..., min_length=3, max_length=2000)
     mode: AgentMode = Field(default=AgentMode.AGENTIC_RESEARCH)
+    profile: ExecutionProfile = Field(default=ExecutionProfile.INTELLIGENT)
     document_ids: list[str] | None = Field(default=None, max_length=20)
-    max_steps: int | None = Field(default=None, ge=1, le=4)
+    max_steps: int | None = Field(default=None, ge=1, le=10)
+    session_history: list[dict[str, str]] | None = Field(default=None, max_length=10)
 
 
 class TraceEvent(BaseModel):
@@ -149,6 +161,9 @@ class ExecutionMetrics(BaseModel):
     completion_tokens: int | None = None
     total_tokens: int | None = None
     token_usage_available: bool = False
+    estimated_input_tokens: int | None = None
+    context_truncated: bool = False
+    profile: str = "intelligent"
 
 
 class AgentResponse(BaseModel):
@@ -159,6 +174,7 @@ class AgentResponse(BaseModel):
     status: AgentStatus
     report: str
     structured_sections: dict[str, str] = Field(default_factory=dict)
+    blocks: list[ResponseBlock] = Field(default_factory=list)
     evidence: list[EvidenceItemOut] = Field(default_factory=list)
     trace: list[TraceEvent] = Field(default_factory=list)
     execution_metrics: ExecutionMetrics

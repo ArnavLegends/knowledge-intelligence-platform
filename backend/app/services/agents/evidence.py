@@ -25,6 +25,13 @@ class EvidenceRecord:
     action_ref: str
 
 
+def estimate_tokens(text: str) -> int:
+    """Conservative character-to-token estimator (no remote API call)."""
+    if not text:
+        return 0
+    return max(1, len(text) // 4)
+
+
 class EvidenceLedger:
     """Request-local ledger deduplicating by (document_id, chunk_id)."""
 
@@ -110,21 +117,30 @@ class EvidenceLedger:
             total_chars += len(block)
         return "\n".join(parts)
 
-    def validate_citations(self, text: str) -> tuple[str, list[str]]:
+    def validate_citations(self, text: str) -> tuple[str, list[str], bool]:
         """Validate citation IDs in synthesized text against the ledger.
 
-        Unknown citation IDs (e.g. [E99]) are stripped/flagged and reported as warnings.
+        Returns (cleaned_text, warnings, has_valid_citations).
+        Unknown citation IDs are replaced with [unsupported-ref: E#] and flagged.
         """
         found_ids = set(_CITATION_PATTERN.findall(text))
+        valid_ids = [cid for cid in found_ids if cid in self._by_id]
         unknown = sorted(cid for cid in found_ids if cid not in self._by_id)
-        if not unknown:
-            return text, []
-
+        warnings: list[str] = []
         cleaned = text
-        for cid in unknown:
-            cleaned = cleaned.replace(f"[{cid}]", "[unverified-ref]")
-        warning = (
-            "Removed unknown citation reference(s) not present in authorized "
-            f"evidence ledger: {', '.join(unknown)}"
-        )
-        return cleaned, [warning]
+
+        if unknown:
+            for cid in unknown:
+                cleaned = cleaned.replace(f"[{cid}]", f"[unsupported-ref: {cid}]")
+            warnings.append(
+                "Removed unknown citation reference(s) not present in authorized "
+                f"evidence ledger: {', '.join(unknown)}"
+            )
+
+        if self._records and not valid_ids:
+            warnings.append(
+                "Report contains no valid evidence citations despite "
+                "available ledger records."
+            )
+
+        return cleaned, warnings, bool(valid_ids)

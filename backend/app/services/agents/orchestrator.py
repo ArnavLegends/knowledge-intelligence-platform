@@ -6,13 +6,15 @@ import re
 import time
 import uuid
 
-from app.services.agents.evidence import EvidenceLedger
+from app.core.config import get_capacity_profile
+from app.services.agents.evidence import EvidenceLedger, estimate_tokens
 from app.services.agents.models import (
     AgentRequest,
     AgentResponse,
     AgentState,
     AgentStatus,
     ExecutionMetrics,
+    ExecutionProfile,
     FinishAction,
     SearchDocumentAction,
     SearchKnowledgeAction,
@@ -73,10 +75,17 @@ class AgentOrchestrator:
         t_start = time.perf_counter()
         deadline = t_start + self._budget.max_deadline_seconds
 
-        max_rounds = min(
-            request.max_steps or self._budget.max_decision_rounds,
-            self._budget.max_decision_rounds,
-        )
+        cap = get_capacity_profile()
+        profile = request.profile
+        if profile == ExecutionProfile.QUICK:
+            profile_rounds = 1
+        elif profile == ExecutionProfile.DEEP_RESEARCH:
+            profile_rounds = cap.max_agent_rounds
+        else:
+            profile_rounds = min(self._budget.max_decision_rounds, cap.max_agent_rounds)
+
+        max_rounds = min(request.max_steps or profile_rounds, profile_rounds)
+        estimated_input_tokens = 0
 
         ledger = EvidenceLedger(
             max_items=self._budget.max_evidence_items,
@@ -279,6 +288,7 @@ class AgentOrchestrator:
             )
             context = ledger.build_bounded_context()
             synth_prompt = build_synthesis_prompt(request.mode, request.task, context)
+            estimated_input_tokens = estimate_tokens(synth_prompt)
             try:
                 model_calls += 1
                 synth_resp = self._llm.generate(
@@ -289,11 +299,17 @@ class AgentOrchestrator:
                     )
                 )
                 _track_usage(synth_resp)
-                report, cite_warnings = ledger.validate_citations(synth_resp.content)
+                report, cite_warnings, has_valid_cites = ledger.validate_citations(
+                    synth_resp.content
+                )
                 warnings.extend(cite_warnings)
-                if stopping_reason not in (
-                    StoppingReason.COMPLETED_BY_MODEL,
-                    StoppingReason.DECISION_BUDGET_EXHAUSTED,
+                if (
+                    stopping_reason
+                    not in (
+                        StoppingReason.COMPLETED_BY_MODEL,
+                        StoppingReason.DECISION_BUDGET_EXHAUSTED,
+                    )
+                    or not has_valid_cites
                 ):
                     status = AgentStatus.PARTIAL
                 tracer.record(
@@ -338,6 +354,8 @@ class AgentOrchestrator:
                 completion_tokens=completion_tokens if token_usage_available else None,
                 total_tokens=total_tokens if token_usage_available else None,
                 token_usage_available=token_usage_available,
+                estimated_input_tokens=estimated_input_tokens or None,
+                profile=request.profile.value,
             ),
             stopping_reason=stopping_reason.value,
             warnings=warnings,

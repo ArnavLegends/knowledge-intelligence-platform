@@ -38,4 +38,3 @@ class TraceCollector:
     @property
     def events(self) -> list[TraceEvent]:
         return list(self._events)
-

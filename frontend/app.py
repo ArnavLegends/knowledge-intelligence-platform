@@ -751,14 +751,69 @@ with col_right:
 
 st.divider()
 
+def _render_response_blocks(blocks: list[dict]) -> None:
+    """Render validated adaptive response blocks safely without raw HTML."""
+    for blk in blocks:
+        btype = blk.get("type")
+        if btype == "heading":
+            st.markdown(f"{'#' * blk.get('level', 2)} {blk.get('text', '')}")
+        elif btype == "paragraph":
+            st.markdown(blk.get("text", ""))
+        elif btype == "metric":
+            val = blk.get("value", "")
+            unit = blk.get("unit", "")
+            st.metric(label=blk.get("label", ""), value=f"{val} {unit}".strip())
+        elif btype == "table":
+            if blk.get("title"):
+                st.markdown(f"**{blk['title']}**")
+            st.dataframe(blk.get("rows", []), use_container_width=True)
+        elif btype == "chart":
+            st.markdown(f"**{blk.get('title', 'Chart')}**")
+            data = blk.get("data", [])
+            x_k = blk.get("x_key")
+            y_k = blk.get("y_key")
+            ctype = blk.get("chart_type", "bar")
+            if data and x_k and y_k:
+                chart_df = {
+                    x_k: [r.get(x_k) for r in data],
+                    y_k: [r.get(y_k) for r in data],
+                }
+                if ctype == "line":
+                    st.line_chart(chart_df, x=x_k, y=y_k)
+                elif ctype == "area":
+                    st.area_chart(chart_df, x=x_k, y=y_k)
+                elif ctype == "scatter":
+                    st.scatter_chart(chart_df, x=x_k, y=y_k)
+                else:
+                    st.bar_chart(chart_df, x=x_k, y=y_k)
+        elif btype == "diagram":
+            st.markdown(f"**{blk.get('title', 'Diagram')}**")
+            nodes = blk.get("nodes", [])
+            edges = blk.get("edges", [])
+            lines = ["flowchart TD"]
+            for n in nodes:
+                lines.append(f'    {n["id"]}["{n["label"]}"]')
+            for e in edges:
+                if e.get("label"):
+                    lines.append(
+                        f'    {e["source"]} -->|"{e["label"]}"| {e["target"]}'
+                    )
+                else:
+                    lines.append(f"    {e['source']} --> {e['target']}")
+            st.code("\n".join(lines), language="mermaid")
+        elif btype == "warning":
+            st.warning(blk.get("text", ""))
+
+
 def _run_agent_task(
     task: str,
     mode: str,
     document_ids: list[str] | None = None,
+    profile: str = "intelligent",
     timeout: int | None = None,
 ) -> dict:
     """Submit a bounded agentic research request to the backend."""
-    payload: dict = {"task": task, "mode": mode}
+    payload: dict = {"task": task, "mode": mode, "profile": profile}
     if document_ids:
         payload["document_ids"] = document_ids
     resp = requests.post(
@@ -788,6 +843,11 @@ with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
         ],
         key="agent_mode_select",
     )
+    agent_profile = st.selectbox(
+        "Execution Profile",
+        options=["intelligent", "quick", "deep_research"],
+        key="agent_profile_select",
+    )
     doc_options = {
         d.get("filename", d.get("document_id", "")): d.get(
             "document_id", d.get("id", "")
@@ -814,7 +874,7 @@ with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
             with st.spinner("Running bounded agentic workflow…"):
                 try:
                     st.session_state.last_agent_result = _run_agent_task(
-                        agent_task.strip(), agent_mode, scoped_ids
+                        agent_task.strip(), agent_mode, scoped_ids, agent_profile
                     )
                 except requests.HTTPError as e:
                     st.session_state.last_agent_result = None
@@ -834,6 +894,8 @@ with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
             f"**Reason:** `{res.get('stopping_reason')}`"
         )
         st.markdown(res.get("report", ""))
+        if res.get("blocks"):
+            _render_response_blocks(res["blocks"])
         if res.get("evidence"):
             with st.expander("Evidence Ledger", expanded=False):
                 for ev in res["evidence"]:
@@ -844,6 +906,36 @@ with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
         if res.get("trace"):
             with st.expander("Sanitized Execution Trace", expanded=False):
                 st.json(res["trace"])
+
+        import json as _json
+
+        export_payload = {
+            "run_id": res.get("run_id"),
+            "mode": res.get("mode"),
+            "status": res.get("status"),
+            "stopping_reason": res.get("stopping_reason"),
+            "report": res.get("report", ""),
+            "evidence": res.get("evidence", []),
+            "execution_metrics": res.get("execution_metrics", {}),
+            "warnings": res.get("warnings", []),
+        }
+        col_md, col_json = st.columns(2)
+        with col_md:
+            st.download_button(
+                "Export Markdown",
+                data=res.get("report", ""),
+                file_name=f"kip_report_{res.get('run_id', 'export')}.md",
+                mime="text/markdown",
+                key="export_agent_md",
+            )
+        with col_json:
+            st.download_button(
+                "Export JSON",
+                data=_json.dumps(export_payload, indent=2),
+                file_name=f"kip_report_{res.get('run_id', 'export')}.json",
+                mime="application/json",
+                key="export_agent_json",
+            )
 
 
 # Feedback collection

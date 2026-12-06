@@ -47,4 +47,20 @@ def build_default_registry() -> ParserRegistry:
 
     registry.register(DocxParser())
 
+    from app.services.documents.parsers.csv_tsv import CsvTsvParser
+
+    registry.register(CsvTsvParser())
+
+    from app.services.documents.parsers.xlsx import XlsxParser
+
+    registry.register(XlsxParser())
+
+    from app.services.documents.parsers.pptx import PptxParser
+
+    registry.register(PptxParser())
+
+    from app.services.documents.parsers.json_parser import JsonParser
+
+    registry.register(JsonParser())
+
     return registry
