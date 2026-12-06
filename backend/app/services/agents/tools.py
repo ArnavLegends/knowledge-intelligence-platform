@@ -7,12 +7,17 @@ from dataclasses import dataclass
 from app.services.agents.evidence import EvidenceLedger
 from app.services.agents.models import (
     AgentAction,
+    AggregateDataAction,
+    GroupByAction,
+    InspectDatasetAction,
     InspectEvidenceAction,
     ListDocumentsAction,
     SearchDocumentAction,
     SearchKnowledgeAction,
 )
+from app.services.analytics import AggregateOp, StructuredDataEngine
 from app.services.documents.metadata_store import DocumentMetadataStore
+from app.services.documents.storage import LocalDocumentStorage
 from app.services.retrieval.models import RetrievalQuery
 from app.services.retrieval.service import RetrievalService
 
@@ -41,6 +46,8 @@ class AgentToolRegistry:
         ledger: EvidenceLedger,
         permitted_document_ids: list[str] | None = None,
         max_observation_chars: int = 4000,
+        document_storage: LocalDocumentStorage | None = None,
+        analytics_engine: StructuredDataEngine | None = None,
     ) -> None:
         self._workspace_id = workspace_id
         self._retrieval = retrieval_service
@@ -50,6 +57,8 @@ class AgentToolRegistry:
             set(permitted_document_ids) if permitted_document_ids else None
         )
         self._max_obs_chars = max_observation_chars
+        self._storage = document_storage
+        self._analytics = analytics_engine or StructuredDataEngine()
         self._filename_cache: dict[str, str] = {}
 
     def _get_active_docs(self) -> list[dict]:
@@ -70,6 +79,10 @@ class AgentToolRegistry:
             return self._search_document(action, action_ref)
         if isinstance(action, InspectEvidenceAction):
             return self._inspect_evidence(action)
+        if isinstance(
+            action, (InspectDatasetAction, AggregateDataAction, GroupByAction)
+        ):
+            return self._run_analytics(action)
         raise ToolAuthorizationError(
             f"Unsupported tool: {getattr(action, 'tool', 'unknown')}"
         )
@@ -191,4 +204,58 @@ class AgentToolRegistry:
         obs = "\n\n".join(lines)
         return ToolResult(
             observation=obs[: self._max_obs_chars], result_count=len(lines)
+        )
+
+    def _run_analytics(
+        self,
+        action: InspectDatasetAction | AggregateDataAction | GroupByAction,
+    ) -> ToolResult:
+        active_docs = self._get_active_docs()
+        doc_map = {d["document_id"]: d for d in active_docs}
+        if action.document_id not in doc_map:
+            raise ToolAuthorizationError(
+                f"Dataset '{action.document_id}' is not authorized in this workspace."
+            )
+        if self._storage is None:
+            raise ToolAuthorizationError(
+                "Document storage is not configured for analytics."
+            )
+
+        doc_meta = doc_map[action.document_id]
+        filename = doc_meta["filename"]
+        raw_bytes = self._storage.read_file(
+            self._workspace_id, action.document_id, filename
+        )
+
+        if isinstance(action, InspectDatasetAction):
+            res = self._analytics.inspect_dataset(
+                raw_bytes, filename, action.document_id, action.sheet_name
+            )
+        elif isinstance(action, AggregateDataAction):
+            res = self._analytics.aggregate_data(
+                raw_bytes,
+                filename,
+                action.column,
+                AggregateOp(action.op),
+                action.document_id,
+                action.sheet_name,
+            )
+        else:
+            res = self._analytics.group_by(
+                raw_bytes,
+                filename,
+                action.group_col,
+                action.value_col,
+                AggregateOp(action.op),
+                document_id=action.document_id,
+                sheet_name=action.sheet_name,
+            )
+        obs = (
+            f"Calculation {res.calculation_id} ({res.operation}) on {filename}: "
+            f"rows={res.row_count}, complete={res.is_complete}, "
+            f"values={res.values}, table_rows={res.table_rows}"
+        )
+        return ToolResult(
+            observation=obs[: self._max_obs_chars],
+            result_count=len(res.table_rows) or 1,
         )

@@ -14,7 +14,11 @@ Permitted JSON actions (return ONLY one JSON object, no markdown fences):
 2. {"tool": "search_knowledge", "query": "...", "top_k": 5, "rationale": "..."}
 3. {"tool": "search_document", "document_id": "...", "query": "...", "top_k": 5}
 4. {"tool": "inspect_evidence", "evidence_ids": ["E1", "E2"], "rationale": "..."}
-5. {"tool": "finish", "rationale": "..."}
+5. {"tool": "inspect_dataset", "document_id": "...", "rationale": "..."}
+6. {"tool": "aggregate_data", "document_id": "...", "column": "...", "op": "sum"}
+7. {"tool": "group_by", "document_id": "...", "group_col": "...", "value_col": "...",
+   "op": "sum|mean|min|max|count"}
+8. {"tool": "finish", "rationale": "..."}
 """
 
 _MODE_SECTIONS: dict[AgentMode, list[str]] = {

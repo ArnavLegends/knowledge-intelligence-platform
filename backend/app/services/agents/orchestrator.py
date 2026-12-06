@@ -32,6 +32,7 @@ from app.services.documents.metadata_store import (
     DocumentMetadataStore,
     get_document_metadata_store,
 )
+from app.services.documents.storage import LocalDocumentStorage, get_document_storage
 from app.services.llm.models import LLMMessage, LLMRequest, LLMResponse
 from app.services.llm.service import LLMService, get_llm_service
 from app.services.retrieval.service import RetrievalService, get_retrieval_service
@@ -61,11 +62,13 @@ class AgentOrchestrator:
         llm_service: LLMService | None = None,
         retrieval_service: RetrievalService | None = None,
         metadata_store: DocumentMetadataStore | None = None,
+        document_storage: LocalDocumentStorage | None = None,
         budget: AgentBudget | None = None,
     ) -> None:
         self._llm = llm_service or get_llm_service()
         self._retrieval = retrieval_service or get_retrieval_service()
         self._metadata = metadata_store or get_document_metadata_store()
+        self._storage = document_storage or get_document_storage()
         self._budget = budget or AgentBudget()
         self._planner = AgentPlanner(self._llm)
 
@@ -98,6 +101,7 @@ class AgentOrchestrator:
             ledger=ledger,
             permitted_document_ids=request.document_ids,
             max_observation_chars=self._budget.max_observation_chars,
+            document_storage=self._storage,
         )
         tracer = TraceCollector()
 

@@ -54,4 +54,3 @@ class PptxParser(DocumentParser):
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             metadata={"format": "pptx", "slide_count": len(prs.slides)},
         )
-

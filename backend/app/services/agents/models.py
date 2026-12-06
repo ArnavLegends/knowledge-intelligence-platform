@@ -93,6 +93,44 @@ class InspectEvidenceAction(BaseModel):
     rationale: str = Field(default="", max_length=300)
 
 
+class InspectDatasetAction(BaseModel):
+    """Inspect schema and row count of an authorized tabular dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Literal["inspect_dataset"]
+    document_id: str = Field(..., min_length=1, max_length=128)
+    sheet_name: str | None = Field(default=None, max_length=128)
+    rationale: str = Field(default="", max_length=300)
+
+
+class AggregateDataAction(BaseModel):
+    """Run deterministic aggregation (sum, mean, min, max, count) on a column."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Literal["aggregate_data"]
+    document_id: str = Field(..., min_length=1, max_length=128)
+    column: str = Field(..., min_length=1, max_length=128)
+    op: Literal["sum", "mean", "min", "max", "count"]
+    sheet_name: str | None = Field(default=None, max_length=128)
+    rationale: str = Field(default="", max_length=300)
+
+
+class GroupByAction(BaseModel):
+    """Run deterministic group-by aggregation on an authorized dataset."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    tool: Literal["group_by"]
+    document_id: str = Field(..., min_length=1, max_length=128)
+    group_col: str = Field(..., min_length=1, max_length=128)
+    value_col: str = Field(..., min_length=1, max_length=128)
+    op: Literal["sum", "mean", "min", "max", "count"]
+    sheet_name: str | None = Field(default=None, max_length=128)
+    rationale: str = Field(default="", max_length=300)
+
+
 class FinishAction(BaseModel):
     """Signal that sufficient evidence has been gathered to synthesize."""
 
@@ -107,6 +145,9 @@ AgentAction = Annotated[
     | SearchKnowledgeAction
     | SearchDocumentAction
     | InspectEvidenceAction
+    | InspectDatasetAction
+    | AggregateDataAction
+    | GroupByAction
     | FinishAction,
     Field(discriminator="tool"),
 ]
