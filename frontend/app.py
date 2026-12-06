@@ -61,6 +61,10 @@ if "last_query" not in st.session_state:
     st.session_state.last_query = ""
 if "last_query_error" not in st.session_state:
     st.session_state.last_query_error = None
+if "last_agent_result" not in st.session_state:
+    st.session_state.last_agent_result = None
+if "last_agent_error" not in st.session_state:
+    st.session_state.last_agent_error = None
 if "query_key_version" not in st.session_state:
     st.session_state.query_key_version = 0
 if "docs_loaded_for_ws" not in st.session_state:
@@ -102,6 +106,8 @@ def _reset_workspace_state() -> None:
     st.session_state.docs_loaded_for_ws = st.session_state.get("workspace_id")
     st.session_state.last_index_result = None
     st.session_state.last_index_results = []
+    st.session_state.last_agent_result = None
+    st.session_state.last_agent_error = None
 
 
 def _provision_workspace(
@@ -744,6 +750,101 @@ with col_right:
             )
 
 st.divider()
+
+def _run_agent_task(
+    task: str,
+    mode: str,
+    document_ids: list[str] | None = None,
+    timeout: int | None = None,
+) -> dict:
+    """Submit a bounded agentic research request to the backend."""
+    payload: dict = {"task": task, "mode": mode}
+    if document_ids:
+        payload["document_ids"] = document_ids
+    resp = requests.post(
+        f"{BACKEND_URL}/api/v1/agents/run",
+        json=payload,
+        headers=_get_headers(),
+        timeout=timeout or _request_timeout(60),
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+st.divider()
+with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
+    st.caption(
+        "Run bounded multi-step research, comparison, or contradiction analysis "
+        "scoped to this workspace."
+    )
+    agent_mode = st.selectbox(
+        "Workflow Mode",
+        options=[
+            "agentic_research",
+            "multi_doc_comparison",
+            "contradiction_analysis",
+            "evidence_brief",
+            "document_summary",
+        ],
+        key="agent_mode_select",
+    )
+    doc_options = {
+        d.get("filename", d.get("document_id", "")): d.get(
+            "document_id", d.get("id", "")
+        )
+        for d in st.session_state.uploaded_docs
+        if d.get("document_id") or d.get("id")
+    }
+    selected_doc_names = st.multiselect(
+        "Scope to documents (optional)",
+        options=list(doc_options.keys()),
+        key="agent_doc_scope",
+    )
+    agent_task = st.text_input(
+        "Research Task",
+        placeholder="e.g., Compare key findings across uploaded reports…",
+        key=f"agent_task_input_{st.session_state.query_key_version}",
+    )
+    if st.button("Run Agent", key="run_agent_btn"):
+        if not agent_task.strip():
+            st.warning("Please enter a research task.")
+        else:
+            st.session_state.last_agent_error = None
+            scoped_ids = [doc_options[n] for n in selected_doc_names] or None
+            with st.spinner("Running bounded agentic workflow…"):
+                try:
+                    st.session_state.last_agent_result = _run_agent_task(
+                        agent_task.strip(), agent_mode, scoped_ids
+                    )
+                except requests.HTTPError as e:
+                    st.session_state.last_agent_result = None
+                    st.session_state.last_agent_error = (
+                        f"Agent failed: {_api_error_message(e)}"
+                    )
+                except Exception as e:
+                    st.session_state.last_agent_result = None
+                    st.session_state.last_agent_error = f"Agent error: {e}"
+
+    if st.session_state.last_agent_error:
+        st.error(st.session_state.last_agent_error)
+    elif st.session_state.last_agent_result:
+        res = st.session_state.last_agent_result
+        st.markdown(
+            f"**Status:** `{res.get('status')}` | "
+            f"**Reason:** `{res.get('stopping_reason')}`"
+        )
+        st.markdown(res.get("report", ""))
+        if res.get("evidence"):
+            with st.expander("Evidence Ledger", expanded=False):
+                for ev in res["evidence"]:
+                    st.markdown(
+                        f"**[{ev['evidence_id']}]** {ev['filename']} — "
+                        f"{ev['content'][:250]}…"
+                    )
+        if res.get("trace"):
+            with st.expander("Sanitized Execution Trace", expanded=False):
+                st.json(res["trace"])
+
 
 # Feedback collection
 with st.expander("💬 Help Improve KIP", expanded=False):
