@@ -48,6 +48,8 @@ st.set_page_config(
 
 if "workspace_id" not in st.session_state or not st.session_state.workspace_id:
     st.session_state.workspace_id = secrets.token_urlsafe(32)
+if "workspace_token" not in st.session_state:
+    st.session_state.workspace_token = ""
 
 if "uploaded_docs" not in st.session_state:
     st.session_state.uploaded_docs = []
@@ -82,7 +84,52 @@ if "feedback_key_version" not in st.session_state:
 
 def _get_headers() -> dict[str, str]:
     ws_id = st.session_state.get("workspace_id", "")
-    return {"X-KIP-Workspace-ID": ws_id}
+    headers: dict[str, str] = {"X-KIP-Workspace-ID": ws_id}
+    ws_token = st.session_state.get("workspace_token", "")
+    if ws_token:
+        headers["X-KIP-Workspace-Token"] = ws_token
+    return headers
+
+
+def _reset_workspace_state() -> None:
+    """Reset all workspace-specific UI state when switching or creating workspaces."""
+    st.session_state.uploaded_docs = []
+    st.session_state.last_answer = None
+    st.session_state.last_sources = []
+    st.session_state.last_query = ""
+    st.session_state.last_query_error = None
+    st.session_state.query_key_version += 1
+    st.session_state.docs_loaded_for_ws = st.session_state.get("workspace_id")
+    st.session_state.last_index_result = None
+    st.session_state.last_index_results = []
+
+
+def _provision_workspace(
+    name: str = "KIP Workspace",
+    admin_key: str | None = None,
+    timeout: int | None = None,
+) -> tuple[bool, dict | str]:
+    """Provision a new workspace via the backend API."""
+    key = admin_key if admin_key is not None else os.getenv("KIP_ADMIN_KEY", "")
+    if not key:
+        return (
+            False,
+            "Admin key not configured (KIP_ADMIN_KEY). Cannot provision workspace.",
+        )
+    req_timeout = timeout or 15
+    api_url = os.getenv("KIP_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    try:
+        resp = requests.post(
+            f"{api_url}/api/v1/workspaces",
+            json={"name": name},
+            headers={"X-KIP-Admin-Key": key},
+            timeout=req_timeout,
+        )
+        if resp.status_code == 200:
+            return True, resp.json()
+        return False, f"Workspace provisioning failed (HTTP {resp.status_code})."
+    except requests.exceptions.RequestException as exc:
+        return False, f"Workspace provisioning failed: {type(exc).__name__}"
 
 
 def _resolve_document_name(doc_id: str, uploaded_docs: list[dict]) -> str:
@@ -264,50 +311,60 @@ with st.sidebar:
     st.header("Workspace")
     st.caption("Each workspace is isolated from other workspaces.")
 
-    st.markdown("**Workspace access token**")
+    st.markdown("**Workspace ID**")
     st.code(st.session_state.workspace_id, language=None)
-    st.caption(
-        "Keep this token to resume this workspace from another browser or device."
-    )
+    if st.session_state.workspace_token:
+        st.caption("Authenticated with workspace access token.")
+    else:
+        st.caption(
+            "Provision a workspace or connect with an ID and access token."
+        )
 
     if st.button("Create New Workspace", use_container_width=True):
-        st.session_state.workspace_id = secrets.token_urlsafe(32)
-        st.session_state.uploaded_docs = []
-        st.session_state.last_answer = None
-        st.session_state.last_sources = []
-        st.session_state.last_query = ""
-        st.session_state.last_query_error = None
-        st.session_state.query_key_version += 1
-        st.session_state.docs_loaded_for_ws = st.session_state.workspace_id
-        st.session_state.last_index_result = None
-        st.session_state.last_index_results = []
-        st.rerun()
+        if os.getenv("KIP_ADMIN_KEY", ""):
+            ok, result = _provision_workspace()
+            if ok and isinstance(result, dict):
+                st.session_state.workspace_id = result["workspace_id"]
+                st.session_state.workspace_token = result["token"]
+                _reset_workspace_state()
+                st.success("New workspace provisioned. Save your token securely.")
+                st.code(result["token"], language=None)
+                st.rerun()
+            else:
+                st.error(str(result))
+        else:
+            st.session_state.workspace_id = secrets.token_urlsafe(32)
+            st.session_state.workspace_token = ""
+            _reset_workspace_state()
+            st.rerun()
 
     st.divider()
     st.subheader("Resume existing workspace")
-    st.caption("Paste a workspace access token to reconnect to an existing workspace.")
+    st.caption("Enter your workspace ID and access token to reconnect.")
+    resume_ws_id = st.text_input(
+        "Workspace ID",
+        placeholder="Paste workspace ID…",
+        key="resume_input",
+    )
     resume_token = st.text_input(
         "Workspace access token",
         placeholder="Paste workspace access token…",
-        key="resume_input",
-        label_visibility="collapsed",
+        type="password",
+        key="resume_token_input",
     )
     if st.button("Connect", use_container_width=True):
+        id_clean = resume_ws_id.strip()
         token_clean = resume_token.strip()
-        if token_clean and len(token_clean) >= 8:
-            st.session_state.workspace_id = token_clean
+        if id_clean and len(id_clean) >= 8:
+            st.session_state.workspace_id = id_clean
+            st.session_state.workspace_token = token_clean
+            _reset_workspace_state()
             st.session_state.uploaded_docs = _fetch_workspace_documents()
-            st.session_state.docs_loaded_for_ws = token_clean
-            st.session_state.last_answer = None
-            st.session_state.last_sources = []
-            st.session_state.last_query = ""
-            st.session_state.last_query_error = None
-            st.session_state.query_key_version += 1
-            st.session_state.last_index_result = None
-            st.session_state.last_index_results = []
             st.rerun()
         else:
-            st.error("Please enter a valid workspace token (minimum 8 characters).")
+            st.error(
+                "Please enter a valid workspace ID (minimum 8 characters)."
+            )
 
     if st.button("Reload Documents", use_container_width=True):
         st.session_state.uploaded_docs = _fetch_workspace_documents()
