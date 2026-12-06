@@ -8,7 +8,7 @@ def test_settings_default_values(monkeypatch) -> None:
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     settings = Settings(_env_file=None)
     assert settings.app_name == "Knowledge Intelligence Platform"
-    assert settings.app_version == "1.4.0"
+    assert settings.app_version == "2.0.0"
     assert settings.environment == "development"
     assert settings.debug is False
     assert settings.log_level == "INFO"
@@ -62,7 +62,7 @@ def test_fastapi_openapi_version_is_1_4_0() -> None:
 
     openapi_schema = app.openapi()
     schema_version = openapi_schema.get("info", {}).get("version")
-    assert openapi_schema["info"]["version"] == "1.4.0", (
-        f"Expected OpenAPI info.version '1.4.0', got '{schema_version}'. "
+    assert openapi_schema["info"]["version"] == "2.0.0", (
+        f"Expected OpenAPI info.version '2.0.0', got '{schema_version}'. "
         "Update app_version in backend/app/core/config.py."
     )
