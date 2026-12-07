@@ -7,7 +7,11 @@ import io
 from pptx import Presentation
 
 from app.core.exceptions import DocumentParseError
-from app.services.documents.parsers.base import DocumentParser, ParseResult
+from app.services.documents.parsers.base import (
+    DocumentParser,
+    ParseResult,
+    join_located_parts,
+)
 
 
 class PptxParser(DocumentParser):
@@ -19,13 +23,13 @@ class PptxParser(DocumentParser):
         "application/vnd.openxmlformats-officedocument.presentationml.presentation",
     )
 
-    def parse(self, raw_bytes: bytes, filename: str) -> ParseResult:
+    def parse(self, filename: str, content: bytes) -> ParseResult:
         try:
-            prs = Presentation(io.BytesIO(raw_bytes))
+            prs = Presentation(io.BytesIO(content))
         except Exception as exc:
             raise DocumentParseError(f"Invalid or unreadable PPTX file: {exc}") from exc
 
-        slides_out: list[str] = []
+        slides_out = []
         for idx, slide in enumerate(prs.slides, start=1):
             title = ""
             if slide.shapes.title and slide.shapes.title.text:
@@ -44,13 +48,15 @@ class PptxParser(DocumentParser):
                 notes = slide.notes_slide.notes_text_frame.text.strip()
                 if notes:
                     parts.append(f"[Speaker Notes]: {notes}")
-            slides_out.append("\n".join(parts))
+            slides_out.append(("\n".join(parts), {"slide": idx}))
 
         if not slides_out:
             raise DocumentParseError("PPTX file contains no slides.")
 
+        text, spans = join_located_parts(slides_out, "\n\n")
         return ParseResult(
-            text="\n\n".join(slides_out),
+            text=text,
+            source_spans=spans,
             media_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
             metadata={"format": "pptx", "slide_count": len(prs.slides)},
         )

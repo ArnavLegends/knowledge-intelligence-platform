@@ -12,6 +12,7 @@ class RAGRequest(BaseModel):
     workspace_id: str = "default"
     top_k: int | None = None
     threshold: float | None = None
+    document_ids: list[str] | None = None
 
 
 class ContextItem(BaseModel):

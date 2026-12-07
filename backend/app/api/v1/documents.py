@@ -4,13 +4,15 @@ and indexing.
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, File, UploadFile
 from pydantic import BaseModel
 
-from app.core.exceptions import NotFoundError
+from app.core.async_executor import ExecutorOverloadedError, run_blocking
+from app.core.config import get_settings
+from app.core.exceptions import AppException, NotFoundError
 from app.core.workspace import get_workspace_id
 from app.services.documents.models import Document
 from app.services.documents.service import (
@@ -20,6 +22,19 @@ from app.services.documents.service import (
 from app.services.indexing.service import DocumentIndexingService, get_indexing_service
 
 router = APIRouter(tags=["documents"])
+
+
+async def run_document_operation(operation, *args):
+    try:
+        return await run_blocking(
+            operation, *args, max_workers=get_settings().retrieval_executor_workers
+        )
+    except ExecutorOverloadedError as exc:
+        raise AppException(
+            "Document processing is busy. Try again shortly.",
+            status_code=503,
+            code="document_processing_busy",
+        ) from exc
 
 
 class DocumentResponse(BaseModel):
@@ -98,6 +113,17 @@ class WorkspaceReindexResponse(BaseModel):
     failed: int
 
 
+@router.get("/documents/{document_id}/preview")
+async def preview_document(
+    document_id: str,
+    workspace_id: Annotated[str, Depends(get_workspace_id)],
+    indexing_service: Annotated[DocumentIndexingService, Depends(get_indexing_service)],
+) -> dict[str, Any]:
+    return await run_document_operation(
+        indexing_service.preview_document, document_id, workspace_id
+    )
+
+
 @router.post("/documents", response_model=DocumentResponse)
 async def upload_document(
     file: Annotated[UploadFile, File()],
@@ -108,14 +134,10 @@ async def upload_document(
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
 ) -> DocumentResponse:
     """Ingest uploaded file, persist bytes, index into workspace, return metadata."""
-    content = await file.read()
 
-    # 1. Parse and normalize
-    document = ingestion_service.ingest(file.filename, content, file.content_type)
-
-    # 2. Check if already indexed in this specific workspace
-    if indexing_service.document_exists(document.id, workspace_id):
-        # Still record in metadata store and persist file if needed
+    def ingest_and_index() -> DocumentResponse:
+        content = ingestion_service.read_upload(file.file)
+        document = ingestion_service.ingest(file.filename, content, file.content_type)
         indexing_result = indexing_service.index_document(
             document, workspace_id, raw_content=content
         )
@@ -123,14 +145,7 @@ async def upload_document(
             document, chunks_indexed=indexing_result.chunks_indexed
         )
 
-    # 3. Chunk, embed, store vectors, persist raw source, and update metadata store
-    indexing_result = indexing_service.index_document(
-        document, workspace_id, raw_content=content
-    )
-
-    return DocumentResponse.from_internal(
-        document, chunks_indexed=indexing_result.chunks_indexed
-    )
+    return await run_document_operation(ingest_and_index)
 
 
 @router.post("/documents/{document_id}/replace", response_model=DocumentResponse)
@@ -148,15 +163,18 @@ async def replace_document(
     Purges old vectors, updates the local source file, increments the active version,
     and invalidates the workspace search cache.
     """
-    content = await file.read()
-    new_doc = ingestion_service.ingest(file.filename, content, file.content_type)
-    res = indexing_service.replace_document(
-        document_id=document_id,
-        new_document=new_doc,
-        raw_content=content,
-        workspace_id=workspace_id,
-    )
-    return DocumentResponse.from_internal(new_doc, chunks_indexed=res.chunks_indexed)
+
+    def ingest_replacement() -> DocumentResponse:
+        content = ingestion_service.read_upload(file.file)
+        new_doc = ingestion_service.ingest(file.filename, content, file.content_type)
+        res = indexing_service.replace_document(
+            document_id, new_doc, content, workspace_id
+        )
+        return DocumentResponse.from_internal(
+            new_doc, chunks_indexed=res.chunks_indexed
+        )
+
+    return await run_document_operation(ingest_replacement)
 
 
 @router.get(
@@ -169,7 +187,9 @@ async def list_document_versions(
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
 ) -> list[DocumentVersionItem]:
     """Retrieve full version history for a document."""
-    versions = indexing_service.list_document_versions(document_id, workspace_id)
+    versions = await run_document_operation(
+        indexing_service.list_document_versions, document_id, workspace_id
+    )
     return [
         DocumentVersionItem(
             version_id=v["version_id"],
@@ -195,8 +215,10 @@ async def reindex_document(
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
 ) -> DocumentResponse:
     """Reindex an existing document from its retained raw source file on disk."""
-    res = indexing_service.reindex_document(document_id, workspace_id)
-    docs = indexing_service.list_documents(workspace_id)
+    res = await run_document_operation(
+        indexing_service.reindex_document, document_id, workspace_id
+    )
+    docs = await run_document_operation(indexing_service.list_documents, workspace_id)
     doc_meta = next((d for d in docs if d["document_id"] == document_id), None)
     return DocumentResponse(
         id=document_id,
@@ -207,7 +229,7 @@ async def reindex_document(
         text="",
         metadata={},
         source="reindexed",
-        ingested_at=datetime.utcnow(),
+        ingested_at=datetime.now(UTC),
         chunks_indexed=res.chunks_indexed,
     )
 
@@ -218,10 +240,19 @@ async def reindex_document(
 )
 async def reindex_workspace(
     workspace_id: str,
+    authenticated_workspace: Annotated[str, Depends(get_workspace_id)],
     indexing_service: Annotated[DocumentIndexingService, Depends(get_indexing_service)],
 ) -> WorkspaceReindexResponse:
     """Reindex all active documents with retained source files in workspace."""
-    summary = indexing_service.reindex_workspace(workspace_id)
+    if workspace_id != authenticated_workspace:
+        raise AppException(
+            "Reindexing requires credentials for the selected workspace.",
+            code="workspace_scope_mismatch",
+            status_code=403,
+        )
+    summary = await run_document_operation(
+        indexing_service.reindex_workspace, authenticated_workspace
+    )
     return WorkspaceReindexResponse(**summary)
 
 
@@ -231,7 +262,7 @@ async def list_workspace_documents(
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
 ) -> list[WorkspaceDocumentItem]:
     """List documents and metadata belonging strictly to the requested workspace."""
-    docs = indexing_service.list_documents(workspace_id)
+    docs = await run_document_operation(indexing_service.list_documents, workspace_id)
     return [
         WorkspaceDocumentItem(
             document_id=d.get("document_id", d.get("id", "")),
@@ -256,10 +287,13 @@ async def delete_document(
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
 ) -> DocumentDeleteResponse:
     """Delete document, its raw retained file, and vectors within workspace."""
-    if not indexing_service.document_exists(document_id, workspace_id):
-        raise NotFoundError(f"Document '{document_id}' not found in workspace.")
 
-    deleted = indexing_service.delete_document(document_id, workspace_id)
+    def remove_if_present() -> bool:
+        return indexing_service.document_exists(
+            document_id, workspace_id
+        ) and indexing_service.delete_document(document_id, workspace_id)
+
+    deleted = await run_document_operation(remove_if_present)
     if not deleted:
         raise NotFoundError(f"Document '{document_id}' not found in workspace.")
 

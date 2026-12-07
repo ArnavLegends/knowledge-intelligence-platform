@@ -30,8 +30,8 @@ class OpenAIProvider(LLMProvider):
             completion = self._client.chat.completions.create(**payload)
         except LLMProviderError:
             raise
-        except Exception:
-            logger.exception("OpenAI provider request failed")
+        except Exception as exc:
+            logger.warning("OpenAI provider request failed (%s)", type(exc).__name__)
             raise LLMProviderError("Language model provider request failed.") from None
 
         if not completion.choices:

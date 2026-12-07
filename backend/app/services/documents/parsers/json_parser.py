@@ -36,9 +36,9 @@ class JsonParser(DocumentParser):
     extensions = (".json",)
     media_types = ("application/json",)
 
-    def parse(self, raw_bytes: bytes, filename: str) -> ParseResult:
+    def parse(self, filename: str, content: bytes) -> ParseResult:
         try:
-            data = json.loads(raw_bytes.decode("utf-8-sig"))
+            data = json.loads(content.decode("utf-8-sig"))
         except Exception as exc:
             raise DocumentParseError(f"Invalid JSON file: {exc}") from exc
 

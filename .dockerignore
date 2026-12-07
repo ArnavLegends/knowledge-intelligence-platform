@@ -1,0 +1,12 @@
+.git
+.data
+.chroma_data
+.venv
+.env
+.env.*
+.streamlit
+**/node_modules
+**/dist
+**/__pycache__
+frontend-web/test-results
+frontend-web/playwright-report

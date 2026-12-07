@@ -5,6 +5,7 @@ import os
 import sqlite3
 import threading
 import uuid
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
@@ -24,12 +25,17 @@ class DocumentMetadataStore:
         self._lock = threading.Lock()
         self._ensure_storage()
 
-    def _get_connection(self) -> sqlite3.Connection:
+    @contextmanager
+    def _get_connection(self):
         conn = sqlite3.connect(self._db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _ensure_storage(self) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(self._db_path)), exist_ok=True)
@@ -59,6 +65,11 @@ class DocumentMetadataStore:
                 ON documents (workspace_id, status)
                 """
             )
+            columns = {
+                info["name"] for info in conn.execute("PRAGMA table_info(documents)")
+            }
+            if "index_generation" not in columns:
+                conn.execute("ALTER TABLE documents ADD COLUMN index_generation TEXT")
             conn.execute(
                 """
                 CREATE TABLE IF NOT EXISTS document_versions (
@@ -98,6 +109,7 @@ class DocumentMetadataStore:
         chunks_indexed: int = 0,
         file_path: str | None = None,
         status: str = "active",
+        index_generation: str | None = None,
     ) -> dict[str, Any]:
         """Record or update an active document and initialize version 1."""
         now_iso = datetime.now(UTC).isoformat()
@@ -117,7 +129,7 @@ class DocumentMetadataStore:
                     UPDATE documents
                     SET filename = ?, content_hash = ?, media_type = ?,
                         size_bytes = ?, chunks_indexed = ?, file_path = ?,
-                        status = ?, updated_at = ?
+                        status = ?, updated_at = ?, index_generation = ?
                     WHERE document_id = ? AND workspace_id = ?
                     """,
                     (
@@ -129,6 +141,7 @@ class DocumentMetadataStore:
                         file_path,
                         status,
                         now_iso,
+                        index_generation,
                         document_id,
                         workspace_id,
                     ),
@@ -139,8 +152,9 @@ class DocumentMetadataStore:
                     INSERT INTO documents (
                         document_id, workspace_id, filename, content_hash,
                         media_type, size_bytes, active_version, status,
-                        file_path, chunks_indexed, created_at, updated_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                        file_path, chunks_indexed, created_at, updated_at,
+                       index_generation
+                    ) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         document_id,
@@ -154,6 +168,7 @@ class DocumentMetadataStore:
                         chunks_indexed,
                         now_iso,
                         now_iso,
+                        index_generation,
                     ),
                 )
                 # Insert initial version 1
@@ -192,6 +207,7 @@ class DocumentMetadataStore:
         size_bytes: int,
         chunks_indexed: int,
         file_path: str | None = None,
+        index_generation: str | None = None,
     ) -> int:
         """Create new version for document, marking previous versions superseded."""
         now_iso = datetime.now(UTC).isoformat()
@@ -252,7 +268,8 @@ class DocumentMetadataStore:
                 UPDATE documents
                 SET filename = ?, content_hash = ?, media_type = ?,
                     size_bytes = ?, active_version = ?, status = 'active',
-                    file_path = ?, chunks_indexed = ?, updated_at = ?
+                    file_path = ?, chunks_indexed = ?, updated_at = ?,
+                    index_generation = ?
                 WHERE document_id = ? AND workspace_id = ?
                 """,
                 (
@@ -264,6 +281,7 @@ class DocumentMetadataStore:
                     file_path,
                     chunks_indexed,
                     now_iso,
+                    index_generation,
                     document_id,
                     workspace_id,
                 ),
@@ -280,7 +298,8 @@ class DocumentMetadataStore:
                 """
                 SELECT document_id, workspace_id, filename, content_hash,
                        media_type, size_bytes, active_version, status,
-                       file_path, chunks_indexed, created_at, updated_at
+                       file_path, chunks_indexed, created_at, updated_at,
+                       index_generation
                 FROM documents
                 WHERE document_id = ? AND workspace_id = ?
                 """,
@@ -299,7 +318,8 @@ class DocumentMetadataStore:
                     """
                     SELECT document_id, workspace_id, filename, content_hash,
                            media_type, size_bytes, active_version, status,
-                           file_path, chunks_indexed, created_at, updated_at
+                           file_path, chunks_indexed, created_at, updated_at,
+                       index_generation
                     FROM documents
                     WHERE workspace_id = ? AND status = ?
                     ORDER BY updated_at DESC
@@ -311,7 +331,8 @@ class DocumentMetadataStore:
                     """
                     SELECT document_id, workspace_id, filename, content_hash,
                            media_type, size_bytes, active_version, status,
-                           file_path, chunks_indexed, created_at, updated_at
+                           file_path, chunks_indexed, created_at, updated_at,
+                       index_generation
                     FROM documents
                     WHERE workspace_id = ?
                     ORDER BY updated_at DESC
@@ -392,6 +413,36 @@ class DocumentMetadataStore:
                 (workspace_id,),
             )
             return {row["document_id"] for row in cursor.fetchall()}
+
+    def index_visibility(self, workspace_id: str) -> tuple[list[str], list[str]]:
+        """Return active generations and IDs whose legacy vectors are hidden."""
+        with self._lock, self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT document_id, index_generation, status FROM documents
+                   WHERE workspace_id = ?
+                     AND (index_generation IS NOT NULL OR status != 'active')""",
+                (workspace_id,),
+            ).fetchall()
+        return (
+            [row["index_generation"] for row in rows if row["status"] == "active"],
+            [row["document_id"] for row in rows],
+        )
+
+    def retained_bytes(self, workspace_id: str) -> int:
+        """Count retained active and historical version files once per path."""
+        with self._lock, self._get_connection() as conn:
+            row = conn.execute(
+                """SELECT COALESCE(SUM(bytes), 0) FROM (
+                    SELECT MAX(v.size_bytes) AS bytes
+                    FROM document_versions v
+                    JOIN documents d USING (document_id, workspace_id)
+                    WHERE d.workspace_id = ? AND d.status != 'deleted'
+                      AND v.file_path IS NOT NULL
+                    GROUP BY v.file_path
+                )""",
+                (workspace_id,),
+            ).fetchone()
+        return int(row[0])
 
     def has_documents(self, workspace_id: str) -> bool:
         """Return True if metadata store has any document records for this workspace."""

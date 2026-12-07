@@ -1,5 +1,7 @@
 """Vector store manager that selects and hides the configured provider."""
 
+from hashlib import sha256
+
 from app.core.config import Settings
 from app.core.config import settings as default_settings
 from app.core.exceptions import AppException
@@ -26,13 +28,12 @@ class VectorStoreManager:
     @staticmethod
     def _create_provider(settings: Settings) -> VectorStoreProvider:
         provider_name = settings.vector_store_provider.strip().lower()
+        collection_name = configured_collection_name(settings)
         if provider_name == "chroma":
-            # Append embedding provider to collection name to prevent dimension mismatch
-            embed_prov = settings.embedding_provider.strip().lower()
-            collection_name = f"{settings.vector_store_collection}_{embed_prov}"
             return ChromaVectorStoreProvider(
                 collection_name=collection_name,
                 persist_directory=settings.vector_store_persist_directory,
+                embedding_dimensions=settings.embedding_dimensions,
             )
         elif provider_name == "qdrant":
             from app.services.vector_store.providers.qdrant import (
@@ -40,7 +41,7 @@ class VectorStoreManager:
             )
 
             return QdrantVectorStoreProvider(
-                collection_name=settings.qdrant_collection,
+                collection_name=collection_name,
                 url=settings.qdrant_url,
                 api_key=settings.qdrant_api_key,
                 timeout_seconds=settings.qdrant_timeout_seconds,
@@ -51,3 +52,24 @@ class VectorStoreManager:
             code="unsupported_vector_store_provider",
             status_code=500,
         )
+
+
+def configured_collection_name(settings: Settings) -> str:
+    """Use one immutable collection identity for all configured index operations."""
+    base = (
+        settings.qdrant_collection
+        if settings.vector_store_provider.strip().lower() == "qdrant"
+        else settings.vector_store_collection
+    )
+    schema = "v2"
+    identity = ":".join(
+        (
+            base,
+            settings.embedding_provider.strip().lower(),
+            settings.embedding_model.strip(),
+            str(settings.embedding_dimensions),
+            schema,
+        )
+    )
+    digest = sha256(identity.encode()).hexdigest()[:16]
+    return f"{base[:32]}_{schema}_{settings.embedding_dimensions}_{digest}"

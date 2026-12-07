@@ -118,7 +118,13 @@ class EmbeddingManager:
 
     def _embed_batch(self, request: EmbeddingRequest, t0: float) -> list[Embedding]:
         """Embed a batch of inputs, bypassing the cache."""
-        embeddings = self._provider.embed(request)
+        batch_size = 64 if self._provider.name == "gemini" else 128
+        embeddings = []
+        for offset in range(0, len(request.inputs), batch_size):
+            batch = request.model_copy(
+                update={"inputs": request.inputs[offset : offset + batch_size]}
+            )
+            embeddings.extend(self._provider.embed(batch))
         elapsed_ms = (time.perf_counter() - t0) * 1000
         logger.debug(
             "embedding_cache=bypass_batch embed_ms=%.1f inputs=%d",
@@ -136,6 +142,7 @@ class EmbeddingManager:
             return OpenAIEmbeddingProvider(
                 api_key=settings.llm_api_key,
                 model=settings.embedding_model,
+                output_dimensionality=settings.embedding_dimensions,
             )
         elif provider_name == "gemini":
             from app.services.embeddings.providers.gemini import GeminiEmbeddingProvider

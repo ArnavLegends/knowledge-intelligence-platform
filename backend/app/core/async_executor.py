@@ -112,7 +112,8 @@ async def run_blocking(
             "Nested run_blocking() call inside executor worker thread is not allowed."
         )
 
-    if not _admission_sem.acquire(blocking=False):
+    admission = _admission_sem
+    if not admission.acquire(blocking=False):
         raise ExecutorOverloadedError(
             "Server busy: blocking I/O admission capacity exhausted."
         )
@@ -123,12 +124,12 @@ async def run_blocking(
     try:
         future = loop.run_in_executor(executor, fn, *args)
     except Exception:
-        _admission_sem.release()
+        admission.release()
         raise
 
-    future.add_done_callback(lambda _f: _admission_sem.release())
+    future.add_done_callback(lambda _f: admission.release())
 
     if timeout is not None:
         return await asyncio.wait_for(asyncio.shield(future), timeout=timeout)
 
-    return await future
+    return await asyncio.shield(future)

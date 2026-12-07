@@ -21,8 +21,12 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
     """Adapter for ChromaDB."""
 
     def __init__(
-        self, collection_name: str, persist_directory: str | None = None
+        self,
+        collection_name: str,
+        persist_directory: str | None = None,
+        embedding_dimensions: int | None = None,
     ) -> None:
+        self._embedding_dimensions = embedding_dimensions
         try:
             if persist_directory:
                 # Ensure directory exists if persisting
@@ -31,6 +35,7 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
             else:
                 self._client = chromadb.EphemeralClient()
 
+            self._base_collection_name = collection_name
             self._collection = self._client.get_or_create_collection(
                 name=collection_name,
                 metadata={"hnsw:space": "cosine"},  # Default to cosine similarity
@@ -42,7 +47,32 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
     def name(self) -> str:
         return "chroma"
 
+    def _ensure_dimension_compatible(self, dim: int) -> None:
+        """Use a dimension-suffixed collection if existing dim differs."""
+        if self._embedding_dimensions is not None:
+            if dim != self._embedding_dimensions:
+                raise VectorStoreError(
+                    "Vector dimensions do not match the configured index."
+                )
+            return
+        try:
+            peeked = self._collection.peek(limit=1)
+            embeddings = peeked.get("embeddings")
+            if embeddings is not None and len(embeddings) > 0:
+                existing_dim = len(embeddings[0])
+                if existing_dim != dim:
+                    target_name = f"{self._base_collection_name}_{dim}"
+                    self._collection = self._client.get_or_create_collection(
+                        name=target_name,
+                        metadata={"hnsw:space": "cosine"},
+                    )
+        except Exception:
+            pass
+
     def upsert(self, records: Sequence[StoredVector], workspace_id: str) -> None:
+        if not records:
+            return
+        self._ensure_dimension_compatible(len(records[0].vector))
         if not workspace_id or not workspace_id.strip():
             raise VectorStoreError("workspace_id is required for vector upsert.")
         if not records:
@@ -177,6 +207,27 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
         except Exception as e:
             raise VectorStoreError(f"ChromaDB delete_document failed: {e}") from e
 
+    def document_vector_ids(self, document_id: str, workspace_id: str) -> list[str]:
+        try:
+            result = self._collection.get(
+                where={
+                    "$and": [
+                        {"document_id": document_id},
+                        {"workspace_id": workspace_id},
+                    ]
+                },
+                include=["metadatas"],
+            )
+            return [
+                meta["chunk_id"]
+                for meta in (result["metadatas"] or [])
+                if meta and "chunk_id" in meta
+            ]
+        except Exception as exc:
+            raise VectorStoreError(
+                "Could not look up existing document vectors."
+            ) from exc
+
     def list_documents(self, workspace_id: str) -> list[dict[str, Any]]:
         if not workspace_id or not workspace_id.strip():
             raise VectorStoreError("workspace_id is required for list_documents.")
@@ -220,18 +271,37 @@ class ChromaVectorStoreProvider(VectorStoreProvider):
         threshold: float | None = None,
         document_id: str | None = None,
         filters: dict[str, Any] | None = None,
+        visibility: tuple[list[str], list[str]] | None = None,
     ) -> list[VectorSearchResult]:
         if not workspace_id or not workspace_id.strip():
             raise VectorStoreError("workspace_id is required for vector search.")
         if not query_vector or top_k <= 0:
             return []
+        self._ensure_dimension_compatible(len(query_vector))
 
         where_clauses: list[dict[str, Any]] = [{"workspace_id": workspace_id}]
         if document_id and document_id.strip():
             where_clauses.append({"document_id": document_id.strip()})
         if filters:
             for k, v in sorted(filters.items()):
-                where_clauses.append({str(k): v})
+                where_clauses.append(
+                    {
+                        str(k): {"$in": v}
+                        if k == "document_id" and isinstance(v, list)
+                        else v
+                    }
+                )
+        if visibility is not None:
+            active, managed = visibility
+            # Missing generation denotes a pre-existing, unversioned vector.
+            legacy = {"managed_index": {"$ne": True}}
+            if managed:
+                legacy = {"$and": [legacy, {"document_id": {"$nin": managed}}]}
+            where_clauses.append(
+                {"$or": [legacy, {"index_generation": {"$in": active}}]}
+                if active
+                else legacy
+            )
 
         where: dict[str, Any] = (
             where_clauses[0] if len(where_clauses) == 1 else {"$and": where_clauses}

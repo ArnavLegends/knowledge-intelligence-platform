@@ -19,9 +19,16 @@ Permitted JSON actions (return ONLY one JSON object, no markdown fences):
 7. {"tool": "group_by", "document_id": "...", "group_col": "...", "value_col": "...",
    "op": "sum|mean|min|max|count"}
 8. {"tool": "finish", "rationale": "..."}
+9. {"tool": "analyze_dataset", "document_id": "...", "operation": "inspect|describe|
+aggregate|group_by|correlation|filter|period_comparison", "sheet_name": "..."}
+   For aggregate: column, op (sum, mean, median, min, max, count).
+   For group_by and period_comparison: group_col, value_col (and op for group_by).
+   For correlation: column, col_b. For filter: filters (column, op, value).
 """
 
 _MODE_SECTIONS: dict[AgentMode, list[str]] = {
+    AgentMode.FACTUAL_QA: ["Answer"],
+    AgentMode.CORPUS_OVERVIEW: ["Overview", "Document findings", "Coverage gaps"],
     AgentMode.AGENTIC_RESEARCH: [
         "Executive Summary",
         "Main Findings",

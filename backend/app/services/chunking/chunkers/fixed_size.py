@@ -21,11 +21,15 @@ class FixedSizeChunker(DocumentChunker):
 
     def chunk(self, text: str) -> list[str]:
         """Convert a source string into ordered chunk strings."""
+        return [value for _, value in self.chunk_with_offsets(text)]
+
+    def chunk_with_offsets(self, text: str) -> list[tuple[int, str]]:
+        """Keep source offsets for citation locators."""
         if not text or not text.strip():
             return []
 
         if len(text) <= self._chunk_size:
-            return [text]
+            return [(0, text)]
 
         chunks = []
         # The loop condition ensures we get all text.
@@ -35,7 +39,7 @@ class FixedSizeChunker(DocumentChunker):
         for i in range(0, len(text), self._step):
             chunk_text = text[i : i + self._chunk_size]
             if chunk_text.strip():
-                chunks.append(chunk_text)
+                chunks.append((i, chunk_text))
             # If the current chunk reaches the end of the text,
             # break to prevent redundant smaller chunks
             if i + self._chunk_size >= len(text):

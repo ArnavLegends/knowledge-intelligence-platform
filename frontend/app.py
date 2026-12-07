@@ -34,8 +34,19 @@ RAG_ENDPOINT = f"{API_BASE}/api/v1/rag/answer"
 FEEDBACK_ENDPOINT = f"{API_BASE}/api/v1/feedback"
 HEALTH_ENDPOINT = f"{API_BASE}/health"
 
-SUPPORTED_TYPES = ["txt", "md", "markdown", "pdf", "docx"]
-MAX_UPLOAD_MB = 2
+SUPPORTED_TYPES = [
+    "txt",
+    "md",
+    "markdown",
+    "pdf",
+    "docx",
+    "csv",
+    "tsv",
+    "xlsx",
+    "pptx",
+    "json",
+]
+MAX_UPLOAD_MB = 10
 
 st.set_page_config(
     page_title="KIP — Knowledge Intelligence Platform",
@@ -116,17 +127,17 @@ def _provision_workspace(
     timeout: int | None = None,
 ) -> tuple[bool, dict | str]:
     """Provision a new workspace via the backend API."""
-    key = admin_key if admin_key is not None else os.getenv("KIP_ADMIN_KEY", "")
+    key = admin_key if admin_key is not None else os.getenv("ADMIN_API_KEY", "")
     if not key:
         return (
             False,
-            "Admin key not configured (KIP_ADMIN_KEY). Cannot provision workspace.",
+            "Admin key not configured (ADMIN_API_KEY). Cannot provision workspace.",
         )
     req_timeout = timeout or 15
-    api_url = os.getenv("KIP_API_URL", "http://127.0.0.1:8000").rstrip("/")
+    api_base = os.getenv("KIP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
     try:
         resp = requests.post(
-            f"{api_url}/api/v1/workspaces",
+            f"{api_base}/api/v1/workspaces",
             json={"name": name},
             headers={"X-KIP-Admin-Key": key},
             timeout=req_timeout,
@@ -327,7 +338,7 @@ with st.sidebar:
         )
 
     if st.button("Create New Workspace", use_container_width=True):
-        if os.getenv("KIP_ADMIN_KEY", ""):
+        if os.getenv("ADMIN_API_KEY", ""):
             ok, result = _provision_workspace()
             if ok and isinstance(result, dict):
                 st.session_state.workspace_id = result["workspace_id"]
@@ -816,11 +827,12 @@ def _run_agent_task(
     payload: dict = {"task": task, "mode": mode, "profile": profile}
     if document_ids:
         payload["document_ids"] = document_ids
+    api_base = os.getenv("KIP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
     resp = requests.post(
-        f"{BACKEND_URL}/api/v1/agents/run",
+        f"{api_base}/api/v1/agents/run",
         json=payload,
         headers=_get_headers(),
-        timeout=timeout or _request_timeout(60),
+        timeout=timeout or 60,
     )
     resp.raise_for_status()
     return resp.json()

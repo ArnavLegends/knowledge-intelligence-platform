@@ -81,10 +81,14 @@ class AgentPlanner:
                     LLMMessage(role="user", content=user_prompt),
                 ],
                 temperature=0.0,
-                max_tokens=max_tokens,
+                max_output_tokens=max_tokens,
             )
         )
-        action = parse_action_json(resp.content)
+        try:
+            action = parse_action_json(resp.content)
+        except ActionParseError as exc:
+            exc.raw_output = resp.content
+            raise
         return action, resp
 
     def repair_action(
@@ -108,7 +112,7 @@ class AgentPlanner:
                     ),
                 ],
                 temperature=0.0,
-                max_tokens=max_tokens,
+                max_output_tokens=max_tokens,
             )
         )
         action = parse_action_json(resp.content)

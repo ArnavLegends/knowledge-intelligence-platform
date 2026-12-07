@@ -52,23 +52,23 @@ def _make_pptx_bytes() -> bytes:
 def test_multi_format_parsers_via_registry():
     reg = build_default_registry()
 
-    csv_res = reg.select("data.csv").parse(b"a,b\n1,2\n3,4\n", "data.csv")
+    csv_res = reg.select("data.csv").parse("data.csv", b"a,b\n1,2\n3,4\n")
     assert csv_res.metadata["format"] == "csv"
     assert csv_res.metadata["row_count"] == 2
 
-    tsv_res = reg.select("data.tsv").parse(b"a\tb\n1\t2\n", "data.tsv")
+    tsv_res = reg.select("data.tsv").parse("data.tsv", b"a\tb\n1\t2\n")
     assert tsv_res.metadata["format"] == "tsv"
 
-    xlsx_res = reg.select("sales.xlsx").parse(_make_xlsx_bytes(), "sales.xlsx")
+    xlsx_res = reg.select("sales.xlsx").parse("sales.xlsx", _make_xlsx_bytes())
     assert xlsx_res.metadata["format"] == "xlsx"
     assert "Sales" in xlsx_res.metadata["sheets"]
 
-    pptx_res = reg.select("deck.pptx").parse(_make_pptx_bytes(), "deck.pptx")
+    pptx_res = reg.select("deck.pptx").parse("deck.pptx", _make_pptx_bytes())
     assert pptx_res.metadata["format"] == "pptx"
     assert "Q1 Review" in pptx_res.text
 
     json_res = reg.select("cfg.json").parse(
-        json.dumps({"service": "kip", "v": 2}).encode(), "cfg.json"
+        "cfg.json", json.dumps({"service": "kip", "v": 2}).encode()
     )
     assert json_res.metadata["format"] == "json"
     assert "$.service: kip" in json_res.text

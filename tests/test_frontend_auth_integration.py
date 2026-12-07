@@ -108,3 +108,62 @@ def test_reset_workspace_state_clears_ui_state():
     assert st.session_state["docs_loaded_for_ws"] == "ws_new_12345678"
     assert st.session_state["last_index_result"] is None
     assert st.session_state["last_index_results"] == []
+
+
+def test_local_workspace_provisioning_endpoint(tmp_path):
+    """POST /api/v1/workspaces/local works only when allow_local_provisioning=True."""
+    registry = WorkspaceRegistry(db_path=tmp_path / "workspaces.db")
+    disabled_settings = Settings(
+        workspace_auth_enforce=True,
+        allow_local_provisioning=False,
+        data_dir=str(tmp_path),
+    )
+    app.dependency_overrides[get_settings] = lambda: disabled_settings
+    app.dependency_overrides[get_workspace_registry] = lambda: registry
+    try:
+        with TestClient(app) as client:
+            r_off = client.post(
+                "/api/v1/workspaces/local",
+                json={"name": "My Knowledge Workspace"},
+            )
+            assert r_off.status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+    enabled_settings = Settings(
+        workspace_auth_enforce=True,
+        allow_local_provisioning=True,
+        deployment_profile="local",
+        data_dir=str(tmp_path),
+    )
+    app.dependency_overrides[get_settings] = lambda: enabled_settings
+    app.dependency_overrides[get_workspace_registry] = lambda: registry
+    try:
+        with TestClient(
+            app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 49152)
+        ) as client:
+            blocked = client.post(
+                "/api/v1/workspaces/local",
+                json={"name": "My Knowledge Workspace"},
+                headers={"Origin": "https://example.invalid"},
+            )
+            assert blocked.status_code == 403
+            r_on = client.post(
+                "/api/v1/workspaces/local",
+                json={"name": "My Knowledge Workspace"},
+                headers={"Origin": "http://127.0.0.1:5173"},
+            )
+            assert r_on.status_code == 200
+            data = r_on.json()
+            assert data["workspace_id"]
+            assert data["token"]
+            r_docs = client.get(
+                "/api/v1/documents",
+                headers={
+                    "X-KIP-Workspace-ID": data["workspace_id"],
+                    "X-KIP-Workspace-Token": data["token"],
+                },
+            )
+            assert r_docs.status_code == 200
+    finally:
+        app.dependency_overrides.clear()

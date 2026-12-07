@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import json
 import os
 import re
 import secrets
 import sqlite3
 import threading
+import time
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 
 from app.core.config import settings
 
+BROWSER_COOKIE = "kip_browser_session"
+BROWSER_SESSION_TTL = 30 * 24 * 60 * 60
 _WORKSPACE_ID_REGEX = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
 
 
@@ -30,12 +35,17 @@ class WorkspaceRegistry:
         self._lock = threading.Lock()
         self._ensure_storage()
 
-    def _get_connection(self) -> sqlite3.Connection:
+    @contextmanager
+    def _get_connection(self):
         conn = sqlite3.connect(self._db_path, check_same_thread=False)
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA journal_mode = WAL")
         conn.execute("PRAGMA foreign_keys = ON")
-        return conn
+        try:
+            with conn:
+                yield conn
+        finally:
+            conn.close()
 
     def _ensure_storage(self) -> None:
         os.makedirs(os.path.dirname(os.path.abspath(self._db_path)), exist_ok=True)
@@ -58,6 +68,130 @@ class WorkspaceRegistry:
                 ON workspaces (workspace_id, is_active)
                 """
             )
+
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS browser_grants (
+                    session_hash TEXT NOT NULL, workspace_id TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    PRIMARY KEY (session_hash, workspace_id),
+                    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id)
+                );
+                CREATE TABLE IF NOT EXISTS recovery_tokens (
+                    token_hash TEXT PRIMARY KEY, workspace_id TEXT NOT NULL,
+                    created_at TEXT NOT NULL,
+                    FOREIGN KEY (workspace_id) REFERENCES workspaces(workspace_id)
+                );
+                CREATE TABLE IF NOT EXISTS workspace_history (
+                    workspace_id TEXT NOT NULL, entry_id TEXT NOT NULL,
+                    kind TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, payload TEXT NOT NULL,
+                    PRIMARY KEY (workspace_id, entry_id)
+                );
+            """)
+
+    def browser_workspaces(self, session_token: str | None) -> list[dict[str, Any]]:
+        if not session_token:
+            return []
+        with self._lock, self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT w.workspace_id, w.name, w.created_at,
+                          w.revoked_at, w.is_active
+                   FROM browser_grants g JOIN workspaces w USING (workspace_id)
+                   WHERE g.session_hash = ? AND g.expires_at > ? AND w.is_active
+                   ORDER BY w.name, w.workspace_id""",
+                (hash_token(session_token), int(time.time())),
+            ).fetchall()
+        return [dict(row) for row in rows]
+
+    def grant_browser(self, workspace_id: str, prior_session: str | None) -> str:
+        now = int(time.time())
+        active = self.browser_workspaces(prior_session)
+        token = prior_session if prior_session and active else secrets.token_urlsafe(48)
+        token_hash = hash_token(token)
+        with self._lock, self._get_connection() as conn:
+            conn.execute("DELETE FROM browser_grants WHERE expires_at <= ?", (now,))
+            conn.execute(
+                """INSERT INTO browser_grants VALUES (?, ?, ?)
+                   ON CONFLICT (session_hash, workspace_id) DO UPDATE
+                   SET expires_at = excluded.expires_at""",
+                (token_hash, workspace_id, now + BROWSER_SESSION_TTL),
+            )
+            conn.execute(
+                """DELETE FROM browser_grants
+                   WHERE session_hash = ? AND workspace_id IN (
+                       SELECT workspace_id FROM browser_grants WHERE session_hash = ?
+                       ORDER BY expires_at DESC, rowid DESC LIMIT -1 OFFSET 30
+                   )""",
+                (token_hash, token_hash),
+            )
+        return token
+
+    def disconnect_browser(self, workspace_id: str, session_token: str | None) -> None:
+        if session_token:
+            with self._lock, self._get_connection() as conn:
+                conn.execute(
+                    "DELETE FROM browser_grants "
+                    "WHERE session_hash = ? AND workspace_id = ?",
+                    (hash_token(session_token), workspace_id),
+                )
+
+    def create_recovery_token(self, workspace_id: str) -> str:
+        token = f"kip_sec_{secrets.token_urlsafe(32)}"
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                "INSERT INTO recovery_tokens VALUES (?, ?, ?)",
+                (hash_token(token), workspace_id, datetime.now(UTC).isoformat()),
+            )
+            conn.execute(
+                """DELETE FROM recovery_tokens WHERE token_hash IN (
+                    SELECT token_hash FROM recovery_tokens WHERE workspace_id = ?
+                    ORDER BY created_at DESC LIMIT -1 OFFSET 10)""",
+                (workspace_id,),
+            )
+        return token
+
+    def save_history(
+        self, workspace_id: str, entry_id: str, kind: str, payload: dict
+    ) -> None:
+        with self._lock, self._get_connection() as conn:
+            conn.execute(
+                """INSERT INTO workspace_history VALUES (?, ?, ?, ?, ?)
+                   ON CONFLICT (workspace_id, entry_id) DO UPDATE SET
+                   kind = excluded.kind, updated_at = excluded.updated_at,
+                   payload = excluded.payload""",
+                (
+                    workspace_id,
+                    entry_id,
+                    kind,
+                    datetime.now(UTC).isoformat(),
+                    json.dumps(payload),
+                ),
+            )
+            conn.execute(
+                """DELETE FROM workspace_history
+                   WHERE workspace_id = ? AND kind = ? AND entry_id IN (
+                      SELECT entry_id FROM workspace_history
+                      WHERE workspace_id = ? AND kind = ?
+                      ORDER BY updated_at DESC LIMIT -1 OFFSET 30
+                   )""",
+                (workspace_id, kind, workspace_id, kind),
+            )
+
+    def list_history(self, workspace_id: str, kind: str) -> list[dict[str, Any]]:
+        with self._lock, self._get_connection() as conn:
+            rows = conn.execute(
+                """SELECT entry_id, updated_at, payload FROM workspace_history
+                   WHERE workspace_id = ? AND kind = ? ORDER BY updated_at DESC""",
+                (workspace_id, kind),
+            ).fetchall()
+        return [
+            {
+                "entry_id": row["entry_id"],
+                "updated_at": row["updated_at"],
+                "payload": json.loads(row["payload"]),
+            }
+            for row in rows
+        ]
 
     def create_workspace(
         self,
@@ -127,11 +261,19 @@ class WorkspaceRegistry:
             )
             row = cursor.fetchone()
 
-        if not row or not row["is_active"]:
-            return False
-
-        presented_hash = hash_token(token.strip())
-        return hmac.compare_digest(row["token_hash"], presented_hash)
+            if not row or not row["is_active"]:
+                return False
+            presented_hash = hash_token(token.strip())
+            if hmac.compare_digest(row["token_hash"], presented_hash):
+                return True
+            return (
+                conn.execute(
+                    "SELECT 1 FROM recovery_tokens "
+                    "WHERE workspace_id = ? AND token_hash = ?",
+                    (workspace_id.strip(), presented_hash),
+                ).fetchone()
+                is not None
+            )
 
     def revoke_workspace(self, workspace_id: str) -> bool:
         """Revoke a workspace's credentials and deactivate access.

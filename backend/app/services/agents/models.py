@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.agents.blocks import ResponseBlock
+from app.services.analytics.models import AnalyticsRequest, AnalyticsResult
 
 
 class ExecutionProfile(StrEnum):
@@ -26,6 +27,8 @@ class AgentMode(StrEnum):
     CONTRADICTION_ANALYSIS = "contradiction_analysis"
     EVIDENCE_BRIEF = "evidence_brief"
     DOCUMENT_SUMMARY = "document_summary"
+    CORPUS_OVERVIEW = "corpus_overview"
+    FACTUAL_QA = "factual_qa"
 
 
 class AgentState(StrEnum):
@@ -140,6 +143,11 @@ class FinishAction(BaseModel):
     rationale: str = Field(default="", max_length=300)
 
 
+class AnalyzeDatasetAction(AnalyticsRequest):
+    tool: Literal["analyze_dataset"]
+    rationale: str = Field(default="", max_length=300)
+
+
 AgentAction = Annotated[
     ListDocumentsAction
     | SearchKnowledgeAction
@@ -148,6 +156,7 @@ AgentAction = Annotated[
     | InspectDatasetAction
     | AggregateDataAction
     | GroupByAction
+    | AnalyzeDatasetAction
     | FinishAction,
     Field(discriminator="tool"),
 ]
@@ -162,6 +171,8 @@ class AgentRequest(BaseModel):
     mode: AgentMode = Field(default=AgentMode.AGENTIC_RESEARCH)
     profile: ExecutionProfile = Field(default=ExecutionProfile.INTELLIGENT)
     document_ids: list[str] | None = Field(default=None, max_length=20)
+    summary_style: Literal["individual", "combined"] = "individual"
+    analytics_only: bool = False
     max_steps: int | None = Field(default=None, ge=1, le=10)
     session_history: list[dict[str, str]] | None = Field(default=None, max_length=10)
 
@@ -188,6 +199,7 @@ class EvidenceItemOut(BaseModel):
     content: str
     score: float | None = None
     action_ref: str
+    metadata: dict[str, str | int] = Field(default_factory=dict)
 
 
 class ExecutionMetrics(BaseModel):
@@ -221,3 +233,7 @@ class AgentResponse(BaseModel):
     execution_metrics: ExecutionMetrics
     stopping_reason: str
     warnings: list[str] = Field(default_factory=list)
+    selected_document_ids: list[str] = Field(default_factory=list)
+    examined_document_ids: list[str] = Field(default_factory=list)
+    uncovered_document_ids: list[str] = Field(default_factory=list)
+    calculations: list[AnalyticsResult] = Field(default_factory=list)

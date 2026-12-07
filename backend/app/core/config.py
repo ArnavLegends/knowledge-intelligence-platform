@@ -1,6 +1,6 @@
 """Application configuration loaded from environment variables and .env files."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal, Self
 
 from pydantic import model_validator
@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     qdrant_timeout_seconds: float = 10.0
     max_documents_per_workspace: int = 50
     max_chunks_per_workspace: int = 5000
+    max_workspace_bytes: int = 50 * 1024 * 1024
     retrieval_default_top_k: int = 5
     retrieval_default_threshold: float | None = None
     # Cache configuration
@@ -62,6 +63,8 @@ class Settings(BaseSettings):
     admin_api_key: str | None = None
     enable_direct_llm_endpoint: bool = False
     workspace_auth_enforce: bool = True
+    allow_local_provisioning: bool = False
+    dev_startup_id: str = ""
     workspace_db_path: str = "./.data/kip_workspaces.db"
     # Stage B Document Persistence Settings
     document_storage_dir: str = "./.data/document_store"
@@ -113,14 +116,14 @@ CLOUD_PROFILE = CapacityProfile(
     max_input_tokens=16384,
     max_output_tokens=4096,
     max_agent_rounds=6,
-    max_agent_retrievals=5,
+    max_agent_retrievals=8,
     max_agent_deadline_seconds=90.0,
 )
 
 LOCAL_PROFILE = CapacityProfile(
     name="local",
-    max_upload_bytes=25 * 1024 * 1024,
-    max_workspace_bytes=250 * 1024 * 1024,
+    max_upload_bytes=100 * 1024 * 1024,
+    max_workspace_bytes=1024 * 1024 * 1024,
     max_documents=200,
     max_chunks=20000,
     max_top_k=20,
@@ -136,7 +139,21 @@ LOCAL_PROFILE = CapacityProfile(
 def get_capacity_profile(settings_obj: Settings | None = None) -> CapacityProfile:
     """Return the active CapacityProfile for the configured deployment_profile."""
     active = settings_obj or settings
-    return LOCAL_PROFILE if active.deployment_profile == "local" else CLOUD_PROFILE
+    profile = LOCAL_PROFILE if active.deployment_profile == "local" else CLOUD_PROFILE
+    limits = {
+        "max_upload_bytes": "max_upload_bytes",
+        "max_workspace_bytes": "max_workspace_bytes",
+        "max_documents": "max_documents_per_workspace",
+        "max_chunks": "max_chunks_per_workspace",
+    }
+    return replace(
+        profile,
+        **{
+            key: min(getattr(profile, key), max(1, getattr(active, setting)))
+            for key, setting in limits.items()
+            if setting in active.model_fields_set
+        },
+    )
 
 
 def get_settings() -> Settings:

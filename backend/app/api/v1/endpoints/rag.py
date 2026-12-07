@@ -5,10 +5,10 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.core.async_executor import run_blocking
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_capacity_profile, get_settings
 from app.core.workspace import get_workspace_id
 from app.services.rag.models import RAGRequest, RAGResponse
 from app.services.rag.service import RAGService, get_rag_service
@@ -20,9 +20,10 @@ logger = logging.getLogger(__name__)
 class RAGAPIRequest(BaseModel):
     """API payload for asking a question over the knowledge base."""
 
-    query: str
+    query: str = Field(max_length=4000)
     top_k: int | None = None
     threshold: float | None = None
+    document_ids: list[str] | None = Field(default=None, max_length=20)
 
 
 @router.post("/answer", response_model=RAGResponse)
@@ -51,8 +52,9 @@ async def answer(
     rag_req = RAGRequest(
         query=request.query,
         workspace_id=workspace_id,
-        top_k=top_k,
+        top_k=min(top_k, get_capacity_profile(settings).max_top_k),
         threshold=threshold,
+        document_ids=request.document_ids,
     )
 
     # Total timeout: embedding + vector search + LLM generation + scheduling margin

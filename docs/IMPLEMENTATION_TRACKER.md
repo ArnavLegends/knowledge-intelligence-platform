@@ -1,0 +1,149 @@
+# KIP v2.0 implementation tracker and handover
+
+Branch `release/kip-v2.0` · Baseline at takeover `6add174` plus the existing R3/R4 working tree. VERIFIED identifies behavior exercised by a current check. IMPLEMENTED identifies code that is present with a remaining verification gap. INCOMPLETE and BLOCKED record outstanding work.
+
+## P0 · Correctness, security and reliability
+
+| ID | Requirement | Status | Source and evidence |
+|---|---|---|---|
+| P0.1 | Authenticated workspace reindex and protected-route review | VERIFIED | `api/v1/documents.py` binds the URL to the authenticated workspace. `tests/test_takeover_regressions.py` exercises both permitted and denied workspace scopes with issued tokens. Document, RAG, retrieval, analytics and agent routes use the workspace dependency. |
+| P0.2 | One collection identity across all configured vector operations | IMPLEMENTED | `services/vector_store/manager.py` derives a fixed identity from the base collection, embedding provider, model, dimensions and schema. Both adapters use it consistently. Older collections remain on disk or in Qdrant. Retained sources can be reindexed, and vector-only legacy data needs its original source. |
+| P0.3 | Non-destructive replacement and reindex | VERIFIED | `services/indexing/service.py` stages vectors under fresh generation IDs and publishes the SQLite generation after upsert. A failed metadata commit keeps the old source and searchable vectors in `tests/test_stage_b_persistence.py`. |
+| P0.4 | Raw-file and index failure rollback | VERIFIED | `services/documents/storage.py` stages files by generation. Failed source writes never activate a document. Failed publication cleans up staged files and points. Metadata generation filters hide unpublished vectors even if cleanup fails. |
+| P0.5 | Unified limits and capability reporting | IMPLEMENTED | `core/config.py`, `api/v1/capabilities.py`, `services/indexing/service.py`, `services/agents/orchestrator.py`. Local defaults 100 MiB/1 GiB/200/20,000. Cloud 10 MiB/50 MiB/50/5,000. Explicit overrides can lower ceilings. |
+| P0.6 | Windows port conflicts and backend readiness | VERIFIED | `scripts/start-dev.ps1` rejects an occupied port in a controlled socket test, uses Vite strict-port mode and checks a per-launch readiness nonce plus effective settings. The production browser suite starts its own backend. |
+| P0.7 | Preserve credentials when connectivity fails | IMPLEMENTED | `frontend-web/src/services/workspace.ts` retains the selected ID, browser session and any legacy credentials during transient failures. Confirmed invalid legacy tokens and explicit disconnect remove the saved association. |
+| P0.8 | Workspace-scoped state, scope, requests, and cache | VERIFIED | `frontend-web/src/app/App.tsx`, `components/ui.tsx`, `services/retrieval/service.py`. Screen instances reset on workspace changes, queries and reports use workspace keys, and search cache identities include active index generations. |
+| P0.9 | One ledger insertion per calculation | VERIFIED | `services/agents/tools.py`; analytics scenario asserts values from actual deterministic calculations. |
+| P0.10 | Parse backend error code and message | VERIFIED | `frontend-web/src/services/api.ts`; the browser suite checks the upload validation message. |
+| P0.11 | Opt-in local provisioning with loopback, Host and Origin checks | VERIFIED | `api/v1/workspaces.py`; `tests/test_frontend_auth_integration.py` checks disabled provisioning, untrusted Origin and the loopback path. |
+| P0.12 | Actual embedding dimensions and configured Gemini models | VERIFIED | `scripts/diagnose_gemini_provider.py`; live generation passed for `gemini-3.5-flash-lite`, and the real `gemini-embedding-2` adapter returned 768 values. |
+| P0.13 | Bounded off-loop ingestion | VERIFIED | `api/v1/documents.py`, `core/async_executor.py`, real browser uploads through the API and Chroma. |
+| P0.14 | Upload, extraction, archive expansion, storage, concurrency, embedding limits | IMPLEMENTED | `main.py`, `services/documents/service.py`, PDF parser, indexing and embedding managers. Admission and payload limits cover normal API entry points. Crash-orphan reclamation and maximum-size format stress tests remain open. |
+
+Paths in backend sections are relative to `backend/app/` unless stated otherwise.
+
+## P1 · Agent execution
+
+| Requirement | Status | Source and evidence |
+|---|---|---|
+| Intent-aware routes for factual, summary, corpus, comparison, contradiction, evidence brief, analytics and mixed analysis | IMPLEMENTED | `services/agents/models.py`, `orchestrator.py`, `tools.py`; explicit modes and recognized task wording. The chat fast path still uses `api/v1/endpoints/rag.py`. |
+| Standard factual RAG and Quick direct execution | IMPLEMENTED | `services/rag/service.py`, `services/agents/orchestrator.py`. Quick factual execution bypasses inventory for an unscoped question. |
+| Authorized inventory, actual IDs, per-document retrieval, grouped synthesis | VERIFIED | `services/agents/tools.py`, `evidence.py`, `orchestrator.py`. The deterministic browser fixture exercises six source documents and renders six distinct summaries. |
+| Selected, represented and uncovered document IDs; partial when required coverage is missing | IMPLEMENTED | `services/agents/orchestrator.py`; passage IDs sent to synthesis determine valid citations, and required uncited documents produce partial status. |
+| Bounded corrective retrieval, malformed action repair, deterministic routes and reserved model capacity | IMPLEMENTED | `services/agents/planner.py`, `orchestrator.py`, `policies.py`. One corrective retry for duplicate retrieval, one schema repair with actual malformed text, direct retrieval, and a reserved model call. Completion time for an already-running provider call is limited by the provider and API timeout. |
+| Differentiated Quick, Intelligent and Deep budgets | IMPLEMENTED | `services/agents/orchestrator.py`, `api/v1/agents.py`; distinct retrieval, rounds, context, output and timeout budgets. |
+| Strict action schemas, workspace-scoped tools and untrusted-context prompt boundaries | VERIFIED | `services/agents/models.py`, `tools.py`, `prompts.py`; backend action schema and isolation tests. |
+| Citation validity, claim-support distinction, understandable stopping reasons | IMPLEMENTED | `services/agents/evidence.py`, `frontend-web/src/features/AgentStudio.tsx`. Citation membership is checked, and the passage inspector supports claim review. Semantic entailment is outside the automated checks. |
+
+## P2 · Persistent workspace experience
+
+| Requirement | Status | Source and evidence |
+|---|---|---|
+| Server-issued workspace IDs and credentials; validate before connected state | VERIFIED | `core/workspace_registry.py`, `api/v1/workspaces.py`, `frontend-web/src/services/workspace.ts`. |
+| Refresh/restart restore, original workspace recovery, authorized selector, switching and disconnect | VERIFIED | SQLite grants and recovery credentials tied to the original workspace ID. Playwright reimports recovery JSON and reconnects after a backend restart. |
+| Persistent raw files, metadata and vectors on local restart | VERIFIED | SQLite, generation-qualified files and Chroma. `docs/deployment.md` lists the state directories and cloud limits. |
+| Bounded workspace conversations and agent report history | VERIFIED | `core/workspace_registry.py`, `api/v1/workspaces.py`, Chat and Studio views. Thirty recent entries of each kind and a 384 KiB limit per entry. |
+| Secure browser sessions and compatible token API; keep administrator secrets server-side | VERIFIED | `core/workspace.py`, `api/v1/workspaces.py`, `frontend-web/src/services/api.ts`. `HttpOnly`, strict same-site browser grants and secure cloud cookies. Existing bearer headers remain available. |
+
+## P3 · Data Intelligence
+
+| Requirement | Status | Source and evidence |
+|---|---|---|
+| Direct analytics API, dataset and sheet selection, preview pages, column types, row and missing counts | VERIFIED | `api/v1/analytics.py`, `services/analytics/engine.py`, `frontend-web/src/features/DataIntelligence.tsx`. Browser preview exercised against CSV, and XLSX parser/backend coverage is in pytest. |
+| Deterministic statistics, filter, group, growth, comparison and correlation | VERIFIED | `services/analytics/engine.py`; fixture verifies sum 66, mean and median 16.5, min 12, max 21, growth 75%, Q4 highest, and 25%, 20%, 16.67% consecutive growth. |
+| Validated natural language without executable generated code | IMPLEMENTED | `AnalyzeDatasetAction`, `StructuredDataEngine.run`, dataset-only agent route and explicit operation schemas. Agent Studio mixed prose can still contain unsupported model assertions. |
+| Calculation records with IDs, dataset, sheet, rows, operation, filters, result and completeness | IMPLEMENTED | `services/analytics/models.py`, `engine.py`, `services/agents/evidence.py`. Scope details are returned for preview, filter, aggregate and period operations. Other operations expose the analyzed row count. |
+| Metrics, charts, interactive tables, and report exports from actual results | VERIFIED | `DataIntelligence.tsx`, `ResponseBlockRenderer.tsx`. Browser verifies growth chart and JSON export. |
+| Disclose omitted data and cached spreadsheet values; formulas stay inert | IMPLEMENTED | `services/analytics/engine.py`, `services/documents/parsers/xlsx.py`. Row truncation and numeric exclusions are disclosed on relevant operations. Browser acceptance uses CSV, so the full XLSX UI worksheet workflow lacks browser coverage. |
+
+## P4 · Frontend implementation
+
+| Requirement | Status | Source and evidence |
+|---|---|---|
+| Visual reference adaptation | VERIFIED | The supplied `KIP_v2_UI_Design_References.zip` informed the overview hierarchy, shell, onboarding, library, chat, analytics and mobile navigation. Chromium verified the activity-date filter and captured all six destinations at desktop and mobile widths in both themes. The chart counts current documents by their latest index dates. |
+| Modular React, TypeScript, Vite, Tailwind, Query, Recharts and Mermaid | IMPLEMENTED | `frontend-web/src/{app,components,features,services,styles,types}`. See [frontend architecture](Frontend-Architecture.md). |
+| Product identity, semantic themes, typography, layout and responsive controls | VERIFIED | `frontend-web/src/styles/index.css`; browser screen matrix includes both themes on desktop and mobile. |
+| Overview metrics, latest documents, activity, quick actions, services and onboarding | IMPLEMENTED | `frontend-web/src/app/App.tsx`. Activity comes from saved reports, and source storage displays bytes for active source files. |
+| Knowledge Chat history, scope, follow-ups, Markdown, citations, source inspection, copy and export | IMPLEMENTED | `frontend-web/src/features/KnowledgeChat.tsx`, `components/ui.tsx`, RAG API. |
+| Agent Studio workflow cards, profiles, examples, report, coverage, evidence, calculations, trace and exports | IMPLEMENTED | `frontend-web/src/features/AgentStudio.tsx`, `services/agents/`. Report JSON includes calculation records, citations and trace. |
+| Data Intelligence workspace | IMPLEMENTED | `frontend-web/src/features/DataIntelligence.tsx` as detailed in P3. |
+| Document Library drop, multi-file progress, search, filters, status, previews, replace, reindex, retry, delete | VERIFIED | `frontend-web/src/features/DocumentLibrary.tsx`, `api/v1/documents.py`. |
+| Settings and System access, recovery, provider configuration, limits, health, theme, app version and diagnostics | IMPLEMENTED | `frontend-web/src/app/App.tsx`, `components/WorkspaceControls.tsx`, capabilities and readiness. Model changes remain server environment settings. |
+| Workflow validation, summary formats, suitable documents and depth trade-offs | IMPLEMENTED | `AgentStudio.tsx`, `orchestrator.py`, Data Intelligence dataset filtering. Comparison and contradiction require at least two ready documents. |
+| Adaptive Markdown, math, tables, code, metrics, charts, diagrams and citations | IMPLEMENTED | `components/ui.tsx`, `ResponseBlockRenderer.tsx`. Diagrams reflect cited evidence. New indexes preserve the starting page, sheet, slide or row for supported extracts. The browser checks the passage dialog with TXT fixtures. |
+
+## P5 · Efficiency and deployment
+
+| Requirement | Status | Source and evidence |
+|---|---|---|
+| Preserve free-tier configuration and Gemini models | VERIFIED | `.env.example`, `render.yaml`, live Gemini probe. |
+| Reduce redundant calls and prompts; bounded retries, batching and 429 handling | IMPLEMENTED | Direct retrieval, bounded investigation context, embedding and vector batches, and limited retry for Gemini 503. Provider quota errors have a separate response. |
+| Attribute estimated versus provider-reported token usage | IMPLEMENTED | `services/agents/evidence.py`, `orchestrator.py`, `models.py`. |
+| Local and cloud storage limits documented | VERIFIED | [Deployment guide](deployment.md). Render free hosting has ephemeral local storage. |
+| Integrate React production build and preserve Streamlit fallback | IMPLEMENTED | `docker/Dockerfile`, `render.yaml`, `backend/app/main.py`, legacy `frontend/app.py`. The production static build is exercised through FastAPI. The container image build is unverified because the Docker daemon is unavailable. |
+| Version and direct dependencies, Windows startup, frontend CI | IMPLEMENTED | `pyproject.toml`, `requirements.txt`, `frontend-web/package*.json`, `.github/workflows/ci.yml`, `scripts/start-dev.ps1`. |
+
+## P6 · Acceptance checkpoint
+
+| Check | Status | Evidence |
+|---|---|---|
+| Backend pytest, Ruff, format and historical benchmark auditor | VERIFIED | 483 tests passed with three warnings. Ruff passed and the auditor verified all seven historical benchmark artifacts with zero discrepancies. |
+| Frontend typecheck, ESLint and production build | VERIFIED | `npm run typecheck`, `npm run lint`, `npm run build`. |
+| Independently launched Chromium and real React → FastAPI → parser → Chroma workflow | VERIFIED | `frontend-web/e2e/workspace.spec.ts`, `tests/browser_fixture.py`. Uses installed Playwright Chromium and an isolated SQLite/Chroma tree. |
+| Recovery, refresh, restart, isolation, uploads and document management | VERIFIED | Passed in Chromium and targeted backend regression tests. |
+| Summaries, comparisons, analytics, charts, diagrams, citations, export and error paths | VERIFIED | Browser interaction coverage and deterministic fixture results. Scripted agent responses exercise integration. Live provider reasoning quality is a separate acceptance question. |
+| Deterministic and live provider checks | VERIFIED | Deterministic backend/browser fixtures and the live Gemini generation and embedding probe. |
+| Four layout/theme combinations, screenshots and local performance | VERIFIED | Browser outputs in the handover artifact directory. Performance measures include browser and fixture overhead. |
+
+### Recorded results
+
+| Check | Result |
+|---|---|
+| Backend pytest | 483 passed in 37.89 s using isolated state directories. |
+| Ruff | Lint passed and 229 files passed the format check. |
+| Historical benchmark auditor and path integrity | Seven artifacts verified with zero discrepancies. The Git diff for historical data, papers and evaluation reports is empty. |
+| Frontend typecheck, lint and production build | Passed. Vite reported large bundled chunks. |
+| Playwright Chromium | One full acceptance scenario passed in 24.7 s, including a backend stop and restart against the same workspace state. |
+| Gemini | Live generation returned a response and the production embedding adapter returned 768 values. |
+| Windows startup conflict | The startup script rejected a controlled listener on port 8000 before launching KIP. |
+| Container image | The Docker daemon pipe was unavailable. The built React site was exercised through FastAPI's production static route. |
+
+| Fixture measurement | Wall time |
+|---|---:|
+| Seven-file browser ingestion batch | 1,870 ms |
+| 123,393-byte multi-chunk browser upload | 249 ms |
+| Scoped browser retrieval and fixture answer | 111 ms |
+| Dataset preview and two calculation operations | 450 ms |
+
+The acceptance artifact directory contains 24 sanitized screen captures, `screen-matrix.png`, `analytics-growth.png`, `agent-six-documents.png` and `performance.json`. Timings are single local runs with deterministic providers. The live Gemini probe is separate.
+
+### Root causes closed during acceptance
+
+- The original reindex handler read the URL scope without comparing it to the authenticated workspace. It now checks both before dispatch.
+- Chroma selected a dimension-specific collection only for upsert and search, while replacements deleted the old vectors up front. The provider configuration now determines one collection, and SQLite publishes fully staged index generations.
+- Mandatory source persistence exposed Windows path-length limits. Retained generation files now use long-path filesystem calls on Windows.
+- The previous React restore flow removed credentials on any network error. The browser session and selected workspace now survive transient failures. Data and requests are scoped to each workspace view.
+- Recovery export originally minted an alternate credential that authentication did not check. The registry now checks its hash against the same active workspace.
+- Browser review caught an overflowing upload control and cramped mobile rows. File inputs remain visually hidden, and mobile library rows display all document actions.
+
+## Reproduce locally
+
+From the repository root, use the existing `.env`. A new installation needs the Gemini API key in `.env`.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+npm ci --prefix frontend-web
+.\scripts\start-dev.ps1
+```
+
+Open `http://127.0.0.1:5173`. To check the same-origin production frontend and the isolated browser fixture:
+
+```powershell
+npm run build --prefix frontend-web
+Push-Location frontend-web
+npx playwright install chromium
+npm run test:e2e
+Pop-Location
+```

@@ -3,7 +3,7 @@
 from google import genai
 from google.genai import types
 
-from app.core.exceptions import LLMProviderError
+from app.core.exceptions import LLMProviderError, LLMRateLimitError
 from app.core.logging import get_logger
 from app.services.llm.base import LLMProvider
 from app.services.llm.models import LLMRequest, LLMResponse, LLMUsage
@@ -31,7 +31,10 @@ class GeminiProvider(LLMProvider):
             self._client = client
         else:
             http_opts = types.HttpOptions(
-                timeout=int(timeout_seconds * 1000)  # SDK expects milliseconds
+                timeout=int(timeout_seconds * 1000),
+                retry_options=types.HttpRetryOptions(
+                    attempts=2, http_status_codes=[503]
+                ),
             )
             self._client = genai.Client(api_key=api_key, http_options=http_opts)
 
@@ -50,7 +53,7 @@ class GeminiProvider(LLMProvider):
                 config=config,
             )
         except Exception as exc:
-            logger.exception("Gemini provider request failed: %s", exc)
+            logger.warning("Gemini provider request failed (%s)", type(exc).__name__)
             exc_str = str(exc).lower()
             code_attr = getattr(exc, "code", None)
 
@@ -62,7 +65,7 @@ class GeminiProvider(LLMProvider):
                 or "quota" in exc_str
                 or "rate limit" in exc_str
             ):
-                raise LLMProviderError(
+                raise LLMRateLimitError(
                     "Language model provider quota or rate limit exceeded. "
                     "Please wait a moment and try again."
                 ) from None

@@ -248,6 +248,72 @@ def test_reindex_document_from_retained_source(persistence_env):
     assert summary["failed"] == 0
 
 
+def test_failed_source_write_never_activates_document(persistence_env, monkeypatch):
+    service = persistence_env["indexing_service"]
+    document = Document.create(
+        document_id="unused_doc",
+        filename="report.txt",
+        media_type="text/plain",
+        text="A retained report.",
+    )
+
+    def unavailable(*args, **kwargs):
+        raise OSError("Storage unavailable")
+
+    monkeypatch.setattr(persistence_env["storage"], "save_file", unavailable)
+    with pytest.raises(OSError):
+        service.index_document(document, "workspace_disk", b"A retained report.")
+    assert service.list_documents("workspace_disk") == []
+    assert not service.document_exists(document.id, "workspace_disk")
+
+
+def test_failed_replacement_keeps_previous_raw_source_and_vectors(
+    persistence_env, monkeypatch
+):
+    from app.services.retrieval.models import RetrievalQuery
+
+    service = persistence_env["indexing_service"]
+    metadata = persistence_env["meta_store"]
+    storage = persistence_env["storage"]
+    retrieval = persistence_env["retrieval_service"]
+    workspace = "workspace_recovery"
+    first = Document.create(
+        document_id="stable_doc",
+        filename="report.txt",
+        media_type="text/plain",
+        text="First verified report.",
+    )
+    second = Document.create(
+        document_id="revised_doc",
+        filename="report.txt",
+        media_type="text/plain",
+        text="Second verified report.",
+    )
+    service.index_document(first, workspace, first.text.encode())
+    previous = metadata.get_document(first.id, workspace)
+
+    def fail_publish(**kwargs):
+        # Staging the new vectors must leave the old generation visible.
+        found = retrieval.search(
+            RetrievalQuery(text="verified report", workspace_id=workspace)
+        )
+        assert [chunk.text for chunk in found] == [first.text]
+        raise OSError("Metadata commit unavailable")
+
+    monkeypatch.setattr(metadata, "create_replacement_version", fail_publish)
+    with pytest.raises(OSError):
+        service.replace_document(first.id, second, second.text.encode(), workspace)
+
+    assert metadata.get_document(first.id, workspace) == previous
+    assert (
+        storage.read_file(
+            workspace, first.id, "report.txt", file_path=previous["file_path"]
+        )
+        == first.text.encode()
+    )
+    assert len(list(persistence_env["storage_dir"].rglob("report.txt"))) == 1
+
+
 def test_reindex_legacy_document_reports_clear_error(persistence_env):
     """Reindexing a document without raw source fails with clean message."""
     idx_svc = persistence_env["indexing_service"]

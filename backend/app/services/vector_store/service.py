@@ -1,12 +1,16 @@
 """Application-facing vector store service."""
 
 from collections.abc import Sequence
+from hashlib import sha256
 from typing import Any
 
 from app.services.cache.search_cache import SearchCache, get_default_search_cache
+from app.services.documents.metadata_store import get_document_metadata_store
 from app.services.embeddings.models import Embedding
 from app.services.vector_store.manager import VectorStoreManager
 from app.services.vector_store.models import StoredVector, VectorSearchResult
+
+_VECTOR_BATCH_SIZE = 256
 
 
 class VectorStoreService:
@@ -18,6 +22,7 @@ class VectorStoreService:
         search_cache: SearchCache | None = None,
     ) -> None:
         self._manager = manager or VectorStoreManager()
+        self.metadata_store = get_document_metadata_store() if manager is None else None
         self._search_cache = (
             search_cache if search_cache is not None else get_default_search_cache()
         )
@@ -39,7 +44,10 @@ class VectorStoreService:
                 )
             )
 
-        self._manager.provider.upsert(records, workspace_id=workspace_id)
+        for start in range(0, len(records), _VECTOR_BATCH_SIZE):
+            self._manager.provider.upsert(
+                records[start : start + _VECTOR_BATCH_SIZE], workspace_id=workspace_id
+            )
 
     def retrieve(
         self, ids: Sequence[str], workspace_id: str = "default"
@@ -49,7 +57,10 @@ class VectorStoreService:
 
     def delete(self, ids: Sequence[str], workspace_id: str = "default") -> None:
         """Delete stored vectors by their identifiers within a workspace."""
-        self._manager.provider.delete(ids, workspace_id=workspace_id)
+        for start in range(0, len(ids), _VECTOR_BATCH_SIZE):
+            self._manager.provider.delete(
+                ids[start : start + _VECTOR_BATCH_SIZE], workspace_id=workspace_id
+            )
 
     def count(self, workspace_id: str | None = None) -> int:
         """Return vector count in collection, optionally scoped to workspace."""
@@ -73,6 +84,17 @@ class VectorStoreService:
         """List documents and metadata belonging to workspace_id."""
         return self._manager.provider.list_documents(workspace_id=workspace_id)
 
+    def document_vector_ids(self, document_id: str, workspace_id: str) -> list[str]:
+        return self._manager.provider.document_vector_ids(document_id, workspace_id)
+
+    def index_cache_key(self, workspace_id: str) -> str:
+        if self.metadata_store is None:
+            return ""
+        active, legacy_exclusions = self.metadata_store.index_visibility(workspace_id)
+        return sha256(
+            repr((sorted(active), sorted(legacy_exclusions))).encode()
+        ).hexdigest()
+
     def search(
         self,
         query_vector: list[float],
@@ -83,6 +105,11 @@ class VectorStoreService:
         filters: dict[str, Any] | None = None,
     ) -> list[VectorSearchResult]:
         """Perform a similarity search scoped to workspace_id."""
+        visibility = {}
+        if self.metadata_store is not None:
+            visibility["visibility"] = self.metadata_store.index_visibility(
+                workspace_id
+            )
         return self._manager.provider.search(
             query_vector=query_vector,
             top_k=top_k,
@@ -90,4 +117,5 @@ class VectorStoreService:
             threshold=threshold,
             document_id=document_id,
             filters=filters,
+            **visibility,
         )

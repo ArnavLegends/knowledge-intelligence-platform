@@ -3,7 +3,7 @@
 from google import genai
 from google.genai import types
 
-from app.core.exceptions import EmbeddingProviderError
+from app.core.exceptions import EmbeddingProviderError, EmbeddingRateLimitError
 from app.services.embeddings.base import EmbeddingProvider
 from app.services.embeddings.models import Embedding, EmbeddingRequest
 
@@ -30,7 +30,10 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
             self._client = client
         else:
             http_opts = types.HttpOptions(
-                timeout=int(timeout_seconds * 1000)  # SDK expects milliseconds
+                timeout=int(timeout_seconds * 1000),
+                retry_options=types.HttpRetryOptions(
+                    attempts=2, http_status_codes=[503]
+                ),
             )
             self._client = genai.Client(api_key=api_key, http_options=http_opts)
         self._default_model = model
@@ -66,7 +69,13 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
 
             response = self._client.models.embed_content(**kwargs)
         except Exception as e:
-            raise EmbeddingProviderError(f"Gemini embedding failed: {e}") from e
+            if getattr(e, "code", None) == 429:
+                raise EmbeddingRateLimitError(
+                    "The embedding quota was reached. Retry shortly."
+                ) from None
+            raise EmbeddingProviderError(
+                "Gemini embeddings are temporarily unavailable."
+            ) from e
 
         if not response.embeddings or len(response.embeddings) != len(request.inputs):
             num_embeds = len(response.embeddings) if response.embeddings else 0

@@ -6,6 +6,8 @@ import re
 from dataclasses import dataclass
 
 from app.services.agents.models import EvidenceItemOut
+from app.services.analytics.models import AnalyticsResult
+from app.services.rag.context import sanitize_context_text
 from app.services.retrieval.models import RetrievedChunk
 
 _CITATION_PATTERN = re.compile(r"\[(E\d+)\]")
@@ -23,6 +25,7 @@ class EvidenceRecord:
     content: str
     score: float | None
     action_ref: str
+    metadata: dict[str, str | int]
 
 
 def estimate_tokens(text: str) -> int:
@@ -46,6 +49,13 @@ class EvidenceLedger:
     def count(self) -> int:
         return len(self._records)
 
+    def document_ids(self, evidence_ids: set[str] | None = None) -> set[str]:
+        return {
+            r.document_id
+            for r in self._records
+            if evidence_ids is None or r.evidence_id in evidence_ids
+        }
+
     def add_chunks(
         self,
         chunks: list[RetrievedChunk],
@@ -58,6 +68,8 @@ class EvidenceLedger:
         for chunk in chunks:
             if len(self._records) >= self._max_items:
                 break
+            if not chunk.document_id or not chunk.text:
+                continue
             key = (chunk.document_id, chunk.id)
             if key in self._seen_keys:
                 continue
@@ -77,6 +89,12 @@ class EvidenceLedger:
                 content=chunk.text,
                 score=chunk.score,
                 action_ref=action_ref,
+                metadata={
+                    name: value
+                    for name, value in chunk.metadata.items()
+                    if name in {"page", "sheet", "slide", "row", "chunk_index"}
+                    and isinstance(value, (str, int))
+                },
             )
             self._records.append(record)
             self._by_id[ev_id] = record
@@ -97,35 +115,53 @@ class EvidenceLedger:
                 content=r.content,
                 score=r.score,
                 action_ref=r.action_ref,
+                metadata=r.metadata,
             )
             for r in self._records
         ]
 
     def build_bounded_context(self) -> str:
         """Assemble bounded, instruction-isolated evidence context for synthesis."""
-        parts: list[str] = []
-        total_chars = 0
-        for r in self._records:
-            block = (
-                f"[{r.evidence_id}] (doc={r.filename}, doc_id={r.document_id}, "
-                f"chunk={r.chunk_index if r.chunk_index is not None else r.chunk_id})\n"
-                f"{r.content}\n"
-            )
-            if total_chars + len(block) > self._max_context_chars:
-                break
-            parts.append(block)
-            total_chars += len(block)
-        return "\n".join(parts)
+        context, _ = self.context_with_ids()
+        return context
 
-    def validate_citations(self, text: str) -> tuple[str, list[str], bool]:
+    def context_with_ids(self) -> tuple[str, set[str]]:
+        """Give each represented document a share of the synthesis context."""
+        groups: dict[str, list[EvidenceRecord]] = {}
+        for record in self._records:
+            groups.setdefault(record.document_id, []).append(record)
+        if not groups:
+            return "", set()
+        share = self._max_context_chars // len(groups)
+        parts: list[str] = []
+        included: set[str] = set()
+        for records in groups.values():
+            remaining = share
+            for r in records:
+                header = (
+                    f"[{r.evidence_id}] (doc={r.filename}, doc_id={r.document_id})\n"
+                )
+                available = remaining - len(header) - 2
+                if available < 80:
+                    break
+                excerpt = sanitize_context_text(r.content[:available])[:available]
+                parts.append(f"{header}{excerpt}\n")
+                included.add(r.evidence_id)
+                remaining = available - len(excerpt)
+        return "\n".join(parts), included
+
+    def validate_citations(
+        self, text: str, allowed_ids: set[str] | None = None
+    ) -> tuple[str, list[str], bool]:
         """Validate citation IDs in synthesized text against the ledger.
 
         Returns (cleaned_text, warnings, has_valid_citations).
         Unknown citation IDs are replaced with [unsupported-ref: E#] and flagged.
         """
         found_ids = set(_CITATION_PATTERN.findall(text))
-        valid_ids = [cid for cid in found_ids if cid in self._by_id]
-        unknown = sorted(cid for cid in found_ids if cid not in self._by_id)
+        allowed = set(self._by_id) if allowed_ids is None else allowed_ids
+        valid_ids = found_ids & allowed
+        unknown = sorted(found_ids - allowed)
         warnings: list[str] = []
         cleaned = text
 
@@ -144,3 +180,130 @@ class EvidenceLedger:
             )
 
         return cleaned, warnings, bool(valid_ids)
+
+    def cited_document_ids(self, text: str, allowed_ids: set[str]) -> set[str]:
+        return self.document_ids(set(_CITATION_PATTERN.findall(text)) & allowed_ids)
+
+    def citation_diagram(self, report: str, included: set[str]):
+        from app.services.agents.blocks import DiagramBlock, DiagramEdge, DiagramNode
+
+        cited = set(_CITATION_PATTERN.findall(report)) & included
+        records = [record for record in self._records if record.evidence_id in cited][
+            :12
+        ]
+        if not records:
+            return None
+        names = {}
+        for record in records:
+            if record.document_id not in names:
+                names[record.document_id] = (
+                    f"document_{len(names) + 1}",
+                    record.filename[:80],
+                )
+        return DiagramBlock(
+            title="Citations and their source documents",
+            is_verified_source=True,
+            nodes=[
+                DiagramNode(id=node_id, label=label)
+                for node_id, label in names.values()
+            ]
+            + [
+                DiagramNode(id=record.evidence_id, label=record.evidence_id)
+                for record in records
+            ],
+            edges=[
+                DiagramEdge(
+                    source=record.evidence_id, target=names[record.document_id][0]
+                )
+                for record in records
+            ],
+        )
+
+
+class CalculationLedger:
+    """Request-local ledger for deterministic AnalyticsResult records."""
+
+    def __init__(self) -> None:
+        self._results: list[AnalyticsResult] = []
+
+    @property
+    def count(self) -> int:
+        return len(self._results)
+
+    def add(self, result: AnalyticsResult) -> None:
+        self._results.append(result)
+
+    @property
+    def results(self) -> list[AnalyticsResult]:
+        return list(self._results)
+
+    def build_context(self) -> str:
+        if not self._results:
+            return ""
+        lines = []
+        for r in self._results:
+            lines.append(
+                f"[{r.calculation_id}] op={r.operation}, doc={r.document_id}, "
+                f"rows={r.row_count}, complete={r.is_complete}, "
+                f"values={str(r.values)[:1200]}, "
+                f"sample_rows={str(r.table_rows[:5])[:600]}"
+            )
+        return "\n".join(lines)
+
+    def to_blocks(self) -> list:
+        """Convert verified deterministic calculations into typed ResponseBlocks."""
+        from app.services.agents.blocks import ChartBlock, MetricBlock, TableBlock
+
+        blocks = []
+        for r in self._results:
+            for key, label in {
+                "result": r.operation.replace("_", " "),
+                "growth_percent": "Growth (%)",
+                "highest_period": "Highest period",
+                "pearson_r": "Pearson r",
+            }.items():
+                if r.values.get(key) is not None:
+                    blocks.append(
+                        MetricBlock(
+                            label=label,
+                            value=str(r.values[key])[:100],
+                            source_ref=r.calculation_id,
+                        )
+                    )
+            stats = r.values.get("numeric_summary", {})
+            rows = (
+                [{"column": column, **values} for column, values in stats.items()][:100]
+                if stats
+                else r.table_rows
+            )
+            if rows:
+                cols = list(rows[0].keys())[:30]
+                blocks.append(
+                    TableBlock(
+                        title=f"{r.operation} results",
+                        columns=cols,
+                        rows=[{c: row.get(c) for c in cols} for row in rows],
+                        source_ref=r.calculation_id,
+                    )
+                )
+                if (
+                    (
+                        r.operation == "period_comparison"
+                        or r.operation.startswith("group_by")
+                    )
+                    and len(cols) >= 2
+                    and any(isinstance(row.get(cols[1]), (int, float)) for row in rows)
+                ):
+                    blocks.append(
+                        ChartBlock(
+                            chart_type="line"
+                            if r.operation == "period_comparison"
+                            else "bar",
+                            title=f"{cols[1]} by {cols[0]}"[:150],
+                            x_key=cols[0][:64],
+                            y_key=cols[1][:64],
+                            data=rows,
+                            source_ref=r.calculation_id,
+                        )
+                    )
+        return blocks

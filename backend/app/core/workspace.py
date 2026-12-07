@@ -6,10 +6,15 @@ import hmac
 import re
 from typing import Annotated
 
-from fastapi import Depends, Header, HTTPException
+from fastapi import Cookie, Depends, Header, HTTPException
 
 from app.core.config import Settings, get_settings
-from app.core.workspace_registry import WorkspaceRegistry, get_workspace_registry
+from app.core.exceptions import AppException
+from app.core.workspace_registry import (
+    BROWSER_COOKIE,
+    WorkspaceRegistry,
+    get_workspace_registry,
+)
 
 # Workspace identifier: 8 to 128 chars, alphanumeric plus - and _
 _WORKSPACE_ID_REGEX = re.compile(r"^[A-Za-z0-9_-]{8,128}$")
@@ -74,6 +79,7 @@ def get_workspace_id(
             description="Bearer access token for workspace authentication.",
         ),
     ] = None,
+    browser_session: Annotated[str | None, Cookie(alias=BROWSER_COOKIE)] = None,
 ) -> str:
     """FastAPI dependency validating workspace identity and bearer authorization."""
     clean_id = validate_workspace_id(x_kip_workspace_id)
@@ -88,20 +94,26 @@ def get_workspace_id(
         token = extract_bearer_token(authorization)
 
     if not token or not token.strip():
-        raise HTTPException(
+        if browser_session and any(
+            ws["workspace_id"] == clean_id
+            for ws in registry.browser_workspaces(browser_session)
+        ):
+            return clean_id
+        raise AppException(
             status_code=401,
-            detail=(
-                "X-KIP-Workspace-Token header is required for workspace authentication."
-            ),
+            code="workspace_credentials_missing",
+            message="Reconnect with a workspace access token.",
         )
 
     active_registry = registry or get_workspace_registry()
     is_valid = active_registry.verify_token(clean_id, token)
     if not is_valid:
-        raise HTTPException(
+        raise AppException(
             status_code=403,
-            detail=(
-                "Forbidden: Invalid, unprovisioned, or revoked workspace credentials."
+            code="workspace_credentials_invalid",
+            message=(
+                "Workspace credentials are invalid or revoked. "
+                "Check your recovery file or access token."
             ),
         )
 

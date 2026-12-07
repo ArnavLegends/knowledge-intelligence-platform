@@ -1,5 +1,26 @@
 # Knowledge Intelligence Platform (KIP) — Deployment Guide
 
+## KIP v2.0
+
+The React build and `/api/v1` share one origin. `docker/Dockerfile` builds the frontend with Node and serves it from FastAPI. `render.yaml` uses the Docker runtime and `/ready`. The Streamlit client remains available through `KIP_API_BASE_URL`.
+
+| Profile | Upload ceiling | Workspace source storage | Documents | Indexed chunks |
+|---|---:|---:|---:|---:|
+| Local | 100 MiB | 1 GiB | 200 | 20,000 |
+| Cloud | 10 MiB | 50 MiB | 50 | 5,000 |
+
+The source storage ceiling includes retained document versions. Extraction, archive expansion, concurrent uploads and embedding calls have independent limits. A document can hit a processing limit below the file-size ceiling.
+
+**Local persistence.** Keep `WORKSPACE_DB_PATH`, `DOCUMENT_STORAGE_DIR` and the Chroma `VECTOR_STORE_PERSIST_DIRECTORY` together across server restarts. SQLite holds the registry, browser sessions, document generations, saved chats and reports. A recovery JSON grants access when that registry is available. Keep it alongside your workspace backup.
+
+**Index upgrade.** The current collection name reflects the backend's base collection, embedding provider, model, dimensions and index schema. Previous collections are preserved. After upgrading or changing embeddings, rebuild the current index from retained files with `POST /api/v1/workspaces/{workspace_id}/reindex`, using credentials for that workspace. Documents with unavailable raw files need their original source uploaded again.
+
+**Render free tier.** This configuration is for a preview environment. Its local SQLite and raw files can be lost on service restart, sleep or deploy. Qdrant is external, so its vectors can outlive the service, but workspace credentials, index-generation visibility, chat, reports and analytics depend on the local registry and originals. Use the local profile for durable workspace operation on existing storage. [Render free-service limits](https://render.com/docs/free)
+
+**Provider configuration.** Supply `LLM_API_KEY`, `QDRANT_URL`, `QDRANT_API_KEY` and `ADMIN_API_KEY` as server secrets for the cloud deployment. Browser access uses `HttpOnly`, `SameSite=Strict` sessions, with `Secure` cookies for cloud. The token-based API remains available. Local provisioning is opt-in and loopback-only. Up to 30 recent conversations and reports per workspace are retained independently. Recovery exports issue separate tokens. The 10 newest recovery tokens remain valid until workspace revocation or replacement by a newer export.
+
+## Legacy Streamlit deployment notes (v1.3)
+
 ## 1. Architecture Overview
 
 KIP v1.3 is architected for zero-cost ($0 / ₹0) public deployment across free-tier cloud infrastructure:

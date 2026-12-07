@@ -4,12 +4,14 @@ import io
 
 try:
     from pypdf import PdfReader
-    from pypdf.errors import PdfReadError
 except ImportError:
     PdfReader = None
 
 from app.core.exceptions import DocumentParseError
 from app.services.documents.parsers.base import DocumentParser, ParseResult
+
+_MAX_PDF_PAGES = 2000
+_MAX_PDF_TEXT = 4_000_000
 
 
 class PdfParser(DocumentParser):
@@ -38,31 +40,51 @@ class PdfParser(DocumentParser):
                     "Could not read PDF file: Encrypted or password-protected"
                     " PDF files are not supported."
                 )
+            page_count = len(pdf.pages)
+            if page_count > _MAX_PDF_PAGES:
+                raise DocumentParseError(
+                    "Split this PDF into files of at most 2,000 pages."
+                )
         except DocumentParseError:
             raise
-        except (PdfReadError, Exception) as exc:
+        except Exception as exc:
             raise DocumentParseError(
                 "Could not read PDF file: Corrupted, unreadable, or"
                 " invalid PDF content."
             ) from exc
 
-        text_parts = []
-        for page in pdf.pages:
+        text_parts: list[str] = []
+        spans = []
+        length = 0
+        unreadable_pages = 0
+        for page_number, page in enumerate(pdf.pages, start=1):
             try:
-                page_text = page.extract_text()
-                if page_text:
-                    text_parts.append(page_text)
+                page_text = (
+                    (page.extract_text() or "")
+                    .replace("\ufeff", "")
+                    .replace("\r\n", "\n")
+                    .replace("\r", "\n")
+                    .strip()
+                )
             except Exception:
-                pass
-
-        text = "\n\n".join(text_parts).strip()
-        text = text.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+                unreadable_pages += 1
+                continue
+            if page_text:
+                start = length + (2 if text_parts else 0)
+                length = start + len(page_text)
+                if length > _MAX_PDF_TEXT:
+                    raise DocumentParseError(
+                        "This PDF contains too much text. Split it into smaller files."
+                    )
+                text_parts.append(page_text)
+                spans.append((start, length, {"page": page_number}))
 
         metadata = {
             "parser": self.name,
             "filename": filename,
             "size_bytes": len(content),
-            "pages": len(pdf.pages),
+            "pages": page_count,
+            "unreadable_pages": unreadable_pages,
         }
 
         # Add optional PDF metadata if available
@@ -73,7 +95,8 @@ class PdfParser(DocumentParser):
                 metadata["author"] = pdf.metadata.author
 
         return ParseResult(
-            text=text,
+            text="\n\n".join(text_parts),
             media_type="application/pdf",
             metadata=metadata,
+            source_spans=spans,
         )

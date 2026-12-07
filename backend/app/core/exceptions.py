@@ -140,6 +140,21 @@ class RAGError(AppException):
         super().__init__(message)
 
 
+class LLMRateLimitError(LLMProviderError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+
+class RAGRateLimitError(RAGError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+
+class EmbeddingRateLimitError(EmbeddingProviderError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+
 def error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
     """Return the standard API error body."""
     return {"error": {"code": code, "message": message}}
@@ -182,7 +197,9 @@ async def http_exception_handler(
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Log unexpected errors and return a generic 500 response."""
-    logger.exception("Unhandled exception")
+    logger.exception(
+        "Unhandled request failure (%s)", type(exc).__name__, exc_info=False
+    )
     return JSONResponse(
         status_code=500,
         content=error_payload("internal_error", "An unexpected error occurred."),

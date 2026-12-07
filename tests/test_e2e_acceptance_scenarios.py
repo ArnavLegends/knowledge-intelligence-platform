@@ -76,6 +76,7 @@ def test_scenario_4_spreadsheet_intelligence_through_agent(tmp_path):
                 }
             ),
             json.dumps({"tool": "finish"}),
+            "## Executive Summary\nTotal revenue is 66 and mean is 16.5.",
         ]
     )
 
@@ -93,9 +94,14 @@ def test_scenario_4_spreadsheet_intelligence_through_agent(tmp_path):
         workspace_id=ws_id,
     )
 
+    assert res.status.value == "complete"
     assert res.execution_metrics.tool_calls == 3
     events = [e.event for e in res.trace]
     assert "tool_completed" in events
+    assert len(res.blocks) >= 3
+    metric_values = [b.value for b in res.blocks if b.type == "metric"]
+    assert "66.0" in metric_values
+    assert "16.5" in metric_values
 
 
 def test_scenario_10_cross_workspace_analytics_rejected(tmp_path):
