@@ -274,9 +274,9 @@ def test_tenant_workspace_auth_enforcement_missing_token(tmp_path) -> None:
     """When workspace_auth_enforce=True, requests without token return 401."""
     db_file = str(tmp_path / "workspaces.db")
     override_settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         workspace_db_path=db_file,
-        llm_api_key="fake",
     )
     app.dependency_overrides[get_settings] = lambda: override_settings
     app.dependency_overrides[get_workspace_registry] = lambda: WorkspaceRegistry(
@@ -296,9 +296,9 @@ def test_tenant_workspace_auth_enforcement_invalid_or_revoked_token(tmp_path) ->
     """When workspace_auth_enforce=True, invalid or revoked tokens return 403."""
     db_file = str(tmp_path / "workspaces.db")
     override_settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         workspace_db_path=db_file,
-        llm_api_key="fake",
     )
     app.dependency_overrides[get_settings] = lambda: override_settings
     registry = WorkspaceRegistry(db_file)
@@ -334,9 +334,9 @@ def test_tenant_workspace_auth_enforcement_valid_token(tmp_path) -> None:
     """When workspace_auth_enforce=True, valid token is accepted."""
     db_file = str(tmp_path / "workspaces.db")
     override_settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         workspace_db_path=db_file,
-        llm_api_key="fake",
     )
     app.dependency_overrides[get_settings] = lambda: override_settings
     registry = WorkspaceRegistry(db_file)

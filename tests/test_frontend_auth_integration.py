@@ -20,9 +20,10 @@ def auth_client(tmp_path):
     db_path = tmp_path / "workspaces.db"
     registry = WorkspaceRegistry(db_path=db_path)
     settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         admin_api_key="test-admin-secret-key",
-        data_dir=str(tmp_path),
+        workspace_db_path=str(db_path),
     )
 
     app.dependency_overrides[get_settings] = lambda: settings
@@ -62,8 +63,12 @@ def test_frontend_provision_and_authenticated_requests(auth_client):
     assert headers["X-KIP-Workspace-ID"] == ws_id
     assert headers["X-KIP-Workspace-Token"] == ws_token
 
-    # Protected endpoint accepts provisioned credentials
-    resp = client.get("/api/v1/documents", headers=headers)
+    # Metadata listing must work without constructing an AI client.
+    with patch(
+        "app.services.embeddings.service.EmbeddingManager",
+        side_effect=AssertionError("Listing documents must not initialize embeddings"),
+    ):
+        resp = client.get("/api/v1/documents", headers=headers)
     assert resp.status_code == 200
 
     # Missing token is rejected with 401
@@ -112,11 +117,13 @@ def test_reset_workspace_state_clears_ui_state():
 
 def test_local_workspace_provisioning_endpoint(tmp_path):
     """POST /api/v1/workspaces/local works only when allow_local_provisioning=True."""
-    registry = WorkspaceRegistry(db_path=tmp_path / "workspaces.db")
+    db_path = tmp_path / "workspaces.db"
+    registry = WorkspaceRegistry(db_path=db_path)
     disabled_settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         allow_local_provisioning=False,
-        data_dir=str(tmp_path),
+        workspace_db_path=str(db_path),
     )
     app.dependency_overrides[get_settings] = lambda: disabled_settings
     app.dependency_overrides[get_workspace_registry] = lambda: registry
@@ -131,10 +138,11 @@ def test_local_workspace_provisioning_endpoint(tmp_path):
         app.dependency_overrides.clear()
 
     enabled_settings = Settings(
+        _env_file=None,
         workspace_auth_enforce=True,
         allow_local_provisioning=True,
         deployment_profile="local",
-        data_dir=str(tmp_path),
+        workspace_db_path=str(db_path),
     )
     app.dependency_overrides[get_settings] = lambda: enabled_settings
     app.dependency_overrides[get_workspace_registry] = lambda: registry

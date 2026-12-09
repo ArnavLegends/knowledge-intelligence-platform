@@ -15,11 +15,13 @@ class EmbeddingService:
         manager: EmbeddingManager | None = None,
         doc_formatter: Callable[[str], str] | None = None,
     ) -> None:
-        self._manager = manager or EmbeddingManager()
+        self._manager = manager
         self._doc_formatter = doc_formatter
 
     def embed_texts(self, request: EmbeddingRequest) -> list[Embedding]:
         """Convert an EmbeddingRequest into Embeddings via the manager."""
+        if self._manager is None:
+            self._manager = EmbeddingManager()
         return self._manager.embed(request)
 
     def embed_chunks(self, chunks: list[Chunk]) -> list[Embedding]:
