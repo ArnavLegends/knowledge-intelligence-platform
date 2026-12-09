@@ -1,17 +1,22 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BarChart3, BookOpen, Bot, ChevronLeft, ChevronRight, CircuitBoard, Cpu, House, LayoutDashboard, MessageSquare, Moon, Settings, Sun } from "lucide-react";
 import { ErrorMessage, PageTitle } from "../components/ui";
-import { SystemStatus } from "../components/SystemStatus";
+import { apiStatusLabel, SystemStatus, type BackendState } from "../components/SystemStatus";
 import { WorkspaceControls } from "../components/WorkspaceControls";
-import { AgentStudio } from "../features/AgentStudio";
-import { DataIntelligence } from "../features/DataIntelligence";
-import { DocumentLibrary } from "../features/DocumentLibrary";
-import { KnowledgeChat } from "../features/KnowledgeChat";
+import { WorkspaceMenu } from "../components/WorkspaceMenu";
 import { Overview } from "../features/Overview";
-import { kipApi } from "../services/api";
+import { ApiError, kipApi } from "../services/api";
 import { useWorkspace } from "../services/workspace";
 import type { CapabilitiesResponse, WorkspaceCredentials } from "../types/api";
+import { type Section, useNavigation } from "./navigation";
+import { CapacitySettings } from "../features/CapacitySettings";
+import { useUploadQueue, type UploadQueue } from "../services/ingestion";
+
+const AgentStudio = lazy(async () => ({default: (await import("../features/AgentStudio")).AgentStudio}));
+const DataIntelligence = lazy(async () => ({default: (await import("../features/DataIntelligence")).DataIntelligence}));
+const DocumentLibrary = lazy(async () => ({default: (await import("../features/DocumentLibrary")).DocumentLibrary}));
+const KnowledgeChat = lazy(async () => ({default: (await import("../features/KnowledgeChat")).KnowledgeChat}));
 
 const sections = [
   {id: "overview", title: "Overview", short: "Overview", icon: LayoutDashboard},
@@ -21,17 +26,20 @@ const sections = [
   {id: "documents", title: "Document Library", short: "Library", icon: BookOpen},
   {id: "settings", title: "Settings & System", short: "Settings", icon: Settings},
 ] as const;
-type Section = typeof sections[number]["id"];
-
 export function App() {
   const workspace = useWorkspace();
   const qc = useQueryClient();
-  const [section, setSection] = useState<Section>("overview");
+  const {route, navigate: setRoute} = useNavigation();
+  const section = route.section;
   const [dark, setDark] = useState(() => localStorage.getItem("kip_theme") !== "light");
   const [collapsed, setCollapsed] = useState(false);
   const caps = useQuery({queryKey: ["capabilities"], queryFn: kipApi.capabilities});
-  const health = useQuery({queryKey: ["health"], queryFn: kipApi.health, refetchInterval: 30000, retry: false});
+  const health = useQuery({queryKey: ["health"], queryFn: ({signal}) => kipApi.health(signal), refetchInterval: 30000, retry: false});
+  const canCreate = Boolean(caps.data?.local_provisioning_enabled);
+  const canRename = Boolean(caps.data?.workspace_rename_enabled);
   const workspaceId = workspace.active?.workspace_id;
+  const queue = useUploadQueue(workspaceId, caps.data);
+  const detail = !route.workspace || route.workspace === workspaceId ? route.detail : undefined;
 
   useEffect(() => {
     document.documentElement.dataset.theme = dark ? "dark" : "light";
@@ -39,17 +47,22 @@ export function App() {
   }, [dark]);
   useEffect(() => () => {
     if (workspaceId) qc.removeQueries({queryKey: ["workspace", workspaceId]});
-  }, [qc, workspaceId, workspace.revision]);
+  }, [qc, workspaceId]);
 
   function navigate(next: Section) {
-    if (next !== section) window.scrollTo(0, 0);
-    setSection(next);
+    if (next !== section) setRoute(next);
   }
 
-  const healthy = health.data?.status === "healthy" && !health.isError;
+  function selectDetail(next?: string, replace = false) {
+    setRoute(section, next, workspaceId, replace);
+  }
+
+  const state: BackendState = health.isFetching && health.isError ? "reconnecting" : health.isError ? "unavailable"
+    : health.isPending ? "checking" : health.data.status === "healthy" ? "available" : "degraded";
   const title = sections.find((item) => item.id === section)?.title;
 
   return <div className={`shell ${collapsed ? "collapsed" : ""}`}>
+    <a className="skip-link" href="#main-content">Skip to content</a>
     <aside className="sidebar">
       <button className="brand" onClick={() => navigate("overview")} aria-label="KIP overview"><span className="brand-mark"><CircuitBoard size={22} /></span><span className="nav-text"><strong>KIP</strong><small>Knowledge Intelligence Platform</small></span></button>
       <p className="nav-text sidebar-tagline">Retrieve. Reason. Verify. Deliver.</p>
@@ -59,10 +72,7 @@ export function App() {
       <div className="sidebar-footer">
         <div className="sidebar-current nav-text">
           <span className="muted">Current workspace</span>
-          <button className="sidebar-workspace" aria-label="Manage current workspace" onClick={() => navigate("settings")}>
-            <span className={`dot ${workspace.active ? "online" : ""}`} />
-            <span>{workspace.active?.name ?? "Connect workspace"}</span><ChevronRight size={15} />
-          </button>
+          <WorkspaceMenu workspace={workspace} placement="sidebar" canCreate={canCreate} canRename={canRename} onSettings={() => navigate("settings")} />
         </div>
         <div className="spread sidebar-meta"><span className="nav-text muted">{caps.data && `KIP v${caps.data.app_version}`}</span><button className="icon-button desktop-only" aria-label={collapsed ? "Expand navigation" : "Collapse navigation"} onClick={() => setCollapsed(!collapsed)}><ChevronLeft size={18} className={collapsed ? "rotate-180" : ""} /></button></div>
       </div>
@@ -72,26 +82,35 @@ export function App() {
         <div className="breadcrumbs" aria-label="Current location"><House size={16} /><span>Workspace</span><ChevronRight size={14} /><strong>{title}</strong></div>
         <button className="mobile-brand" aria-label="KIP overview" onClick={() => navigate("overview")}><span className="brand-mark"><CircuitBoard size={19} /></span><strong>KIP</strong></button>
         <div className="actions topbar-actions">
-          {healthy && <span className="health-pill"><span className="dot online" /> API available</span>}
-          <button className="workspace-button button" onClick={() => navigate("settings")}><span className={`dot ${workspace.active ? "online" : ""}`} /> <span>{workspace.active?.name ?? "Connect workspace"}</span><ChevronRight size={14} /></button>
+          <span role="status" className={`health-pill api-state is-${state}`} title={apiStatusLabel[state]}><span className="dot" /><span>{apiStatusLabel[state]}</span></span>
+          <WorkspaceMenu workspace={workspace} placement="topbar" canCreate={canCreate} canRename={canRename} onSettings={() => navigate("settings")} />
           <button className="icon-button" title="Switch appearance" aria-label={dark ? "Switch to light theme" : "Switch to dark theme"} onClick={() => setDark(!dark)}>{dark ? <Sun size={20} /> : <Moon size={20} />}</button>
         </div>
       </header>
-      <main>
-        {section === "settings" ? <section className="stack">
+      <main id="main-content" tabIndex={-1}>
+        <Suspense fallback={<p className="panel item-skeleton" role="status">Loading {title}…</p>}>
+        {section === "settings" ? <section className="stack page-content">
           <PageTitle title="Settings & System" description="Manage workspace access and see the currently configured services." />
           <div className="settings-grid">
-            <div className="panel stack"><h2 className="section-title"><BookOpen size={19} /> Workspace access</h2><WorkspaceControls workspace={workspace} canCreate={Boolean(caps.data?.local_provisioning_enabled)} /></div>
             <div className="stack">
-              <div className="panel stack"><h2 className="section-title"><Cpu size={19} /> System &amp; models</h2><SystemStatus caps={caps.data} healthy={healthy} /><ErrorMessage>{caps.error?.message}</ErrorMessage></div>
+              <div className="panel stack"><h2 className="section-title"><BookOpen size={19} /> Workspace access</h2><WorkspaceControls workspace={workspace} canCreate={canCreate} canRename={canRename} /></div>
+              {workspaceId && <CapacitySettings workspaceId={workspaceId} onViewQueue={() => navigate("documents")} batches={queue.batches} caps={caps.data} />}
+            </div>
+            <div className="stack">
+              <div className="panel stack"><h2 className="section-title"><Cpu size={19} /> System diagnostics</h2><SystemStatus caps={caps.data} state={state} onCheck={() => void health.refetch()} /><ErrorMessage>{caps.error?.message}</ErrorMessage></div>
+              {caps.data && <div className="panel stack provider-settings">
+                <div><h2>Embedding provider</h2><p className="muted">{caps.data.embedding_provider} · {caps.data.embedding_model} · {caps.data.embedding_dimensions} dimensions</p></div>
+                <div><h2>Generation provider</h2><p className="muted">{caps.data.llm_provider} · {caps.data.llm_model}</p></div>
+              </div>}
               <div className="panel spread"><div><h2 className="section-title"><Sun size={19} /> Appearance</h2><p className="muted">{dark ? "Dark" : "Light"} theme</p></div><button className="button" onClick={() => setDark(!dark)}>Use {dark ? "light" : "dark"} theme</button></div>
             </div>
           </div>
-        </section> : workspace.active ? <WorkspaceViews key={`${workspace.active.workspace_id}:${workspace.revision}`} workspaceId={workspace.active.workspace_id} section={section} dark={dark} caps={caps.data} navigate={navigate} healthy={healthy} /> : <section className="welcome stack">
+        </section> : workspace.active ? <WorkspaceViews key={workspace.active.workspace_id} workspaceId={workspace.active.workspace_id} section={section} dark={dark} caps={caps.data} navigate={navigate} state={state} detail={detail} selectDetail={selectDetail} queue={queue} /> : <section className="welcome stack page-content">
           <div className="welcome-intro"><span className="brand-mark"><CircuitBoard size={27} /></span><h1>Welcome to KIP</h1><p className="muted">Open a workspace to retrieve answers, review evidence and analyze documents.</p></div>
           {workspace.busy && <p role="status">Checking workspace access…</p>}
-          <div className="panel stack"><h2>Workspace access</h2><WorkspaceControls workspace={workspace} canCreate={Boolean(caps.data?.local_provisioning_enabled)} /></div>
+          <div className="panel stack"><h2>Workspace access</h2><WorkspaceControls workspace={workspace} canCreate={canCreate} /></div>
         </section>}
+        </Suspense>
       </main>
     </div>
     <nav className="mobile-nav" aria-label="Mobile navigation">
@@ -102,17 +121,29 @@ export function App() {
   </div>;
 }
 
-function WorkspaceViews({workspaceId, section, dark, caps, navigate, healthy}: {workspaceId: string; section: Section; dark: boolean; caps?: CapabilitiesResponse; navigate: (section: Section) => void; healthy: boolean}) {
+function WorkspaceViews({workspaceId, section, dark, caps, navigate, state, detail, selectDetail, queue}: {
+  workspaceId: string; section: Section; dark: boolean; caps?: CapabilitiesResponse; navigate: (section: Section) => void;
+  state: BackendState; detail?: string; selectDetail: (value?: string, replace?: boolean) => void; queue: UploadQueue;
+}) {
   const credentials: WorkspaceCredentials = {workspaceId, workspaceToken: ""};
-  const documents = useQuery({queryKey: ["workspace", workspaceId, "documents"], queryFn: ({signal}) => kipApi.listDocuments(credentials, signal)});
-  if (documents.isPending) return <p role="status" className="panel">Loading workspace documents…</p>;
-  if (documents.isError) return <div className="panel stack"><ErrorMessage>{documents.error.message}</ErrorMessage><div className="actions"><button className="button" onClick={() => void documents.refetch()}>Retry</button><button className="button" onClick={() => navigate("settings")}>Workspace settings</button></div></div>;
-  const docs = documents.data;
-  const ready = docs.filter((doc) => !doc.status || ["indexed", "active", "ready"].includes(doc.status));
-  if (section === "chat") return <KnowledgeChat docs={ready} credentials={credentials} />;
-  if (section === "agents") return <AgentStudio docs={ready} credentials={credentials} dark={dark} />;
-  if (section === "analytics") return <DataIntelligence docs={ready} credentials={credentials} dark={dark} />;
-  if (section === "documents") return <DocumentLibrary docs={docs} credentials={credentials} caps={caps} refresh={() => void documents.refetch()} />;
-  return <Overview docs={docs} credentials={credentials} caps={caps} navigate={navigate} healthy={healthy} />;
+  const documents = useQuery({
+    queryKey: ["workspace", workspaceId, "documents"], enabled: section !== "documents",
+    queryFn: ({signal}) => kipApi.listDocumentInventory(credentials, signal),
+  });
+  const error = documents.error;
+  if (section !== "documents" && error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+    return <div className="panel stack"><ErrorMessage>{error.message}</ErrorMessage><button className="button" onClick={() => navigate("settings")}>Workspace settings</button></div>;
+  }
+  const docs = documents.data ?? [];
+  const ready = docs.filter((doc) => doc.semantic_ready ?? (!doc.status || ["indexed", "active", "ready"].includes(doc.status)));
+  return <div className={`page-content page-${section}`}>
+    {section !== "documents" && documents.isPending && <p role="status" className="muted">Loading workspace documents…</p>}
+    {section !== "documents" && documents.isError && <div className="actions"><ErrorMessage>{documents.error.message}</ErrorMessage><button className="button" onClick={() => void documents.refetch()}>Retry</button></div>}
+    {section === "chat" && <KnowledgeChat docs={ready} inventory={docs} inventoryReady={documents.isSuccess} credentials={credentials} conversationId={detail} selectConversation={selectDetail} />}
+    {section === "agents" && <AgentStudio docs={ready} credentials={credentials} dark={dark} reportId={detail} selectReport={selectDetail} />}
+    {section === "analytics" && <DataIntelligence docs={docs} credentials={credentials} dark={dark} />}
+    {section === "documents" && <DocumentLibrary credentials={credentials} caps={caps} preview={detail} setPreview={selectDetail} queue={queue} />}
+    {section === "overview" && <Overview docs={documents.data} credentials={credentials} caps={caps} navigate={navigate} state={state} />}
+  </div>;
 }
 

@@ -27,7 +27,9 @@ class CapabilitiesResponse(BaseModel):
     embedding_provider: str
     embedding_model: str
     embedding_dimensions: int
+    embedding_quota: dict[str, int]
     workspace_auth_enforced: bool
+    workspace_rename_enabled: bool = True
 
 
 @router.get("/capabilities", response_model=CapabilitiesResponse)
@@ -42,7 +44,7 @@ def get_capabilities(
         deployment_profile=cap.name,
         max_upload_bytes=cap.max_upload_bytes,
         max_workspace_bytes=cap.max_workspace_bytes,
-        local_provisioning_enabled=cap.name == "local"
+        local_provisioning_enabled=cap.name in {"local", "local_extended"}
         and settings.allow_local_provisioning,
         max_documents_per_workspace=cap.max_documents,
         max_chunks_per_workspace=cap.max_chunks,
@@ -63,5 +65,11 @@ def get_capabilities(
         embedding_provider=settings.embedding_provider,
         embedding_model=settings.embedding_model,
         embedding_dimensions=settings.embedding_dimensions,
+        embedding_quota={
+            "requests_per_minute": settings.embedding_requests_per_minute,
+            "tokens_per_minute": settings.embedding_tokens_per_minute,
+            "requests_per_day": settings.embedding_requests_per_day,
+            "concurrency": settings.embedding_concurrency,
+        },
         workspace_auth_enforced=settings.workspace_auth_enforce,
     )

@@ -83,6 +83,7 @@ class RetrievalService:
             emb_req = EmbeddingRequest(
                 inputs=[EmbeddingInput(source_id="query", text=query_text_to_embed)],
                 model=self._settings.embedding_model,
+                workspace_id=query.workspace_id,
             )
             embeddings = self._embedding_service.embed_texts(emb_req)
         except EmbeddingRateLimitError:

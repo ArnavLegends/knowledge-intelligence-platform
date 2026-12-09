@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Line, LineChart, ResponsiveContainer, Scatter, ScatterChart, Tooltip, XAxis, YAxis } from "recharts";
 import type { ResponseBlock } from "../types/api";
-import { Markdown } from "./ui";
+import { Markdown } from "./Markdown";
 
 function diagramCode(block: ResponseBlock) {
   const nodes = block.nodes ?? [];

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from app.services.agents.models import EvidenceItemOut
 from app.services.analytics.models import AnalyticsResult
+from app.services.intelligence.citations import normalize_citations
 from app.services.rag.context import sanitize_context_text
 from app.services.retrieval.models import RetrievedChunk
 
@@ -92,7 +93,19 @@ class EvidenceLedger:
                 metadata={
                     name: value
                     for name, value in chunk.metadata.items()
-                    if name in {"page", "sheet", "slide", "row", "chunk_index"}
+                    if name
+                    in {
+                        "page",
+                        "sheet",
+                        "slide",
+                        "row",
+                        "chunk_index",
+                        "section",
+                        "json_path",
+                        "excerpts_sampled",
+                        "document_chunks",
+                        "document_topics",
+                    }
                     and isinstance(value, (str, int))
                 },
             )
@@ -141,6 +154,8 @@ class EvidenceLedger:
                 header = (
                     f"[{r.evidence_id}] (doc={r.filename}, doc_id={r.document_id})\n"
                 )
+                if topics := r.metadata.get("document_topics"):
+                    header += f"Outline topics: {topics}\n"
                 available = remaining - len(header) - 2
                 if available < 80:
                     break
@@ -158,6 +173,7 @@ class EvidenceLedger:
         Returns (cleaned_text, warnings, has_valid_citations).
         Unknown citation IDs are replaced with [unsupported-ref: E#] and flagged.
         """
+        text = normalize_citations(text)
         found_ids = set(_CITATION_PATTERN.findall(text))
         allowed = set(self._by_id) if allowed_ids is None else allowed_ids
         valid_ids = found_ids & allowed
@@ -182,7 +198,15 @@ class EvidenceLedger:
         return cleaned, warnings, bool(valid_ids)
 
     def cited_document_ids(self, text: str, allowed_ids: set[str]) -> set[str]:
-        return self.document_ids(set(_CITATION_PATTERN.findall(text)) & allowed_ids)
+        references = set(_CITATION_PATTERN.findall(normalize_citations(text)))
+        return self.document_ids(references & allowed_ids)
+
+    def has_paired_citations(self, text: str, allowed_ids: set[str]) -> bool:
+        """A relationship needs references to distinct documents in one statement."""
+        return any(
+            len(self.cited_document_ids(statement, allowed_ids)) >= 2
+            for statement in re.split(r"\n+|(?<=[.!?])\s+(?=[A-Z])", text)
+        )
 
     def citation_diagram(self, report: str, included: set[str]):
         from app.services.agents.blocks import DiagramBlock, DiagramEdge, DiagramNode

@@ -3,7 +3,7 @@
 from dataclasses import dataclass, replace
 from typing import Literal, Self
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,12 +25,28 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_api_key: str = ""
     max_upload_bytes: int = 10_485_760  # 10 MiB cloud default
-    deployment_profile: Literal["cloud", "local"] = "cloud"
+    deployment_profile: Literal[
+        "cloud", "local", "local_extended", "extended_local"
+    ] = "cloud"
     chunk_size: int = 1000
     chunk_overlap: int = 200
     embedding_provider: str = "openai"
     embedding_model: str = "text-embedding-3-small"
     embedding_dimensions: int = 768
+    embedding_api_key: str = ""
+    embedding_cache_revision: str = "1"
+    embedding_quota_project: str = Field(default="", max_length=128)
+    embedding_persistent_cache_entries: int = Field(default=8192, ge=0, le=100000)
+    embedding_persistent_cache_bytes: int = Field(default=64 * 1024 * 1024, ge=0)
+    embedding_requests_per_minute: int = Field(default=0, ge=0)
+    embedding_tokens_per_minute: int = Field(default=0, ge=0)
+    embedding_requests_per_day: int = Field(default=0, ge=0)
+    embedding_concurrency: int = Field(default=4, ge=2)
+    embedding_batch_max_inputs: int = Field(default=64, ge=1, le=128)
+    embedding_batch_max_tokens: int = Field(default=30000, ge=1)
+    embedding_max_input_tokens: int = Field(default=8192, ge=1)
+    embedding_local_model_directory: str = ""
+    embedding_local_cpu_threads: int = Field(default=2, ge=1, le=16)
     vector_store_provider: str = "chroma"
     vector_store_collection: str = "knowledge_base"
     vector_store_persist_directory: str = "./.chroma_data"
@@ -68,6 +84,8 @@ class Settings(BaseSettings):
     workspace_db_path: str = "./.data/kip_workspaces.db"
     # Stage B Document Persistence Settings
     document_storage_dir: str = "./.data/document_store"
+    minimum_free_disk_bytes: int | None = None
+    max_retained_versions: int = 5
     # Stage E Advanced Retrieval Settings
     enable_hybrid_retrieval: bool = False
     enable_reranking: bool = False
@@ -103,6 +121,12 @@ class CapacityProfile:
     max_agent_rounds: int
     max_agent_retrievals: int
     max_agent_deadline_seconds: float
+    max_extracted_bytes: int = 16 * 1024 * 1024
+    max_temporary_bytes: int = 64 * 1024 * 1024
+    max_checkpoint_bytes: int = 64 * 1024 * 1024
+    max_pending_jobs: int = 50
+    max_batch_files: int = 20
+    minimum_free_disk_bytes: int = 128 * 1024 * 1024
 
 
 CLOUD_PROFILE = CapacityProfile(
@@ -133,13 +157,36 @@ LOCAL_PROFILE = CapacityProfile(
     max_agent_rounds=10,
     max_agent_retrievals=8,
     max_agent_deadline_seconds=180.0,
+    max_temporary_bytes=256 * 1024 * 1024,
+    max_checkpoint_bytes=256 * 1024 * 1024,
+    max_pending_jobs=200,
+    max_batch_files=100,
+    minimum_free_disk_bytes=512 * 1024 * 1024,
+)
+
+EXTENDED_LOCAL_PROFILE = replace(
+    LOCAL_PROFILE,
+    name="local_extended",
+    max_upload_bytes=250 * 1024 * 1024,
+    max_workspace_bytes=10 * 1024 * 1024 * 1024,
+    max_documents=2000,
+    max_chunks=200000,
+    max_temporary_bytes=512 * 1024 * 1024,
+    max_checkpoint_bytes=512 * 1024 * 1024,
+    max_pending_jobs=2000,
+    minimum_free_disk_bytes=1024 * 1024 * 1024,
 )
 
 
 def get_capacity_profile(settings_obj: Settings | None = None) -> CapacityProfile:
     """Return the active CapacityProfile for the configured deployment_profile."""
     active = settings_obj or settings
-    profile = LOCAL_PROFILE if active.deployment_profile == "local" else CLOUD_PROFILE
+    profile = {
+        "cloud": CLOUD_PROFILE,
+        "local": LOCAL_PROFILE,
+        "local_extended": EXTENDED_LOCAL_PROFILE,
+        "extended_local": EXTENDED_LOCAL_PROFILE,
+    }[active.deployment_profile]
     limits = {
         "max_upload_bytes": "max_upload_bytes",
         "max_workspace_bytes": "max_workspace_bytes",
@@ -148,6 +195,11 @@ def get_capacity_profile(settings_obj: Settings | None = None) -> CapacityProfil
     }
     return replace(
         profile,
+        minimum_free_disk_bytes=(
+            profile.minimum_free_disk_bytes
+            if active.minimum_free_disk_bytes is None
+            else max(0, active.minimum_free_disk_bytes)
+        ),
         **{
             key: min(getattr(profile, key), max(1, getattr(active, setting)))
             for key, setting in limits.items()

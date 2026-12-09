@@ -1,45 +1,21 @@
 """Application-facing document ingestion service."""
 
-from io import BytesIO
+import hashlib
+from collections.abc import Callable
 from typing import BinaryIO
-from zipfile import BadZipFile, ZipFile
 
 from app.core.config import get_capacity_profile
 from app.core.exceptions import AppException, DocumentParseError
 from app.services.documents.models import Document
-from app.services.documents.parsers.base import DocumentParser
+from app.services.documents.parsers.base import DocumentParser, ParseResult
+from app.services.documents.parsers.csv_tsv import CsvTsvParser
 from app.services.documents.parsers.registry import (
     ParserRegistry,
     build_default_registry,
 )
-from app.services.documents.validation import validate_upload
+from app.services.documents.validation import normalize_filename, validate_upload
 
-_OFFICE_FORMATS = {"docx", "pptx", "xlsx"}
-_MAX_ARCHIVE_MEMBERS = 4096
-_MAX_ARCHIVE_EXPANSION = 128 * 1024 * 1024
-_MAX_MEMBER_BYTES = 32 * 1024 * 1024
 _MAX_EXTRACTED_CHARS = 4_000_000
-
-
-def _validate_office_archive(content: bytes) -> None:
-    try:
-        with ZipFile(BytesIO(content)) as archive:
-            entries = archive.infolist()
-            if (
-                len(entries) > _MAX_ARCHIVE_MEMBERS
-                or sum(entry.file_size for entry in entries) > _MAX_ARCHIVE_EXPANSION
-                or any(
-                    entry.file_size > _MAX_MEMBER_BYTES or entry.flag_bits & 1
-                    for entry in entries
-                )
-            ):
-                raise DocumentParseError(
-                    "The Office file exceeds archive processing limits or is encrypted."
-                )
-    except BadZipFile as exc:
-        raise DocumentParseError(
-            "The Office file is not a readable document archive."
-        ) from exc
 
 
 class DocumentIngestionService:
@@ -72,24 +48,56 @@ class DocumentIngestionService:
         filename: str | None,
         content: bytes,
         media_type: str | None = None,
+        *,
+        password: str | None = None,
+        ocr: bool = False,
+        ocr_language: str = "eng",
+        include_notes: bool = True,
+        on_progress: Callable[[int, int], None] | None = None,
+        is_cancelled: Callable[[], bool] | None = None,
     ) -> Document:
-        import hashlib
-
         safe_name = validate_upload(filename, content, self._max_upload_bytes)
         parser: DocumentParser = self._registry.select(safe_name, media_type)
-        if parser.name in _OFFICE_FORMATS:
-            _validate_office_archive(content)
-        parsed = parser.parse(safe_name, content)
+        options = {}
+        if parser.name == "pdf" and (password or ocr or on_progress or is_cancelled):
+            options = dict(
+                password=password,
+                ocr=ocr,
+                ocr_language=ocr_language,
+                on_progress=on_progress,
+                is_cancelled=is_cancelled,
+            )
+        elif parser.name == "pptx" and not include_notes:
+            options = dict(include_notes=False)
+        parsed = parser.parse(safe_name, content, **options)
+        return self._create_document(
+            parser, parsed, safe_name, hashlib.sha256(content).hexdigest()
+        )
+
+    def ingest_retained(
+        self,
+        filename: str,
+        source: BinaryIO,
+        media_type: str | None,
+        document_id: str,
+        **options,
+    ) -> Document:
+        """Parse an already validated retained source using its admission hash."""
+        safe_name = normalize_filename(filename)
+        parser = self._registry.select(safe_name, media_type)
+        if isinstance(parser, CsvTsvParser):
+            parsed = parser.parse_stream(safe_name, source)
+            return self._create_document(parser, parsed, safe_name, document_id)
+        return self.ingest(safe_name, self.read_upload(source), media_type, **options)
+
+    @staticmethod
+    def _create_document(
+        parser: DocumentParser, parsed: ParseResult, safe_name: str, doc_id: str
+    ) -> Document:
         if len(parsed.text) > _MAX_EXTRACTED_CHARS:
             raise DocumentParseError(
                 "Extracted text exceeds the limit. Split the file into smaller parts."
             )
-
-        # Phase 1: Fix Document Idempotency
-        # Generate deterministic document ID based on the exact raw content.
-        # Identical file content yields identical document identity regardless
-        # of filename.
-        doc_id = hashlib.sha256(content).hexdigest()
 
         metadata = {**parsed.metadata, "parser": parser.name}
         if parsed.source_spans:

@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.services.intelligence.execution import ExecutionRecord
+
 
 class FilterOp(StrEnum):
     EQ = "eq"
@@ -25,6 +27,10 @@ class AggregateOp(StrEnum):
     MIN = "min"
     MAX = "max"
     COUNT = "count"
+    DISTINCT_COUNT = "distinct_count"
+    STD = "std"
+    VARIANCE = "var"
+    PERCENTILE = "percentile"
 
 
 class FilterSpec(BaseModel):
@@ -47,6 +53,9 @@ class AnalyticsRequest(BaseModel):
         "correlation",
         "filter",
         "period_comparison",
+        "top_n",
+        "duplicates",
+        "quality",
     ]
     sheet_name: str | None = Field(default=None, max_length=128)
     column: str | None = Field(default=None, max_length=128)
@@ -57,6 +66,8 @@ class AnalyticsRequest(BaseModel):
     filters: list[FilterSpec] = Field(default_factory=list, max_length=8)
     offset: int = Field(default=0, ge=0, le=20_000)
     limit: int = Field(default=25, ge=1, le=100)
+    percentile: float = Field(default=50, ge=0, le=100, allow_inf_nan=False)
+    descending: bool = True
 
 
 class AnalyticsResult(BaseModel):
@@ -66,6 +77,8 @@ class AnalyticsResult(BaseModel):
     operation: str
     document_id: str = ""
     sheet_name: str | None = None
+    source_version: int | None = None
+    source_generation: str | None = None
     row_count: int = 0
     row_scope: dict[str, Any] = Field(default_factory=dict)
     filters: list[FilterSpec] = Field(default_factory=list)
@@ -73,3 +86,4 @@ class AnalyticsResult(BaseModel):
     values: dict[str, Any] = Field(default_factory=dict)
     table_rows: list[dict[str, Any]] = Field(default_factory=list)
     warnings: list[str] = Field(default_factory=list)
+    execution: ExecutionRecord | None = None

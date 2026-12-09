@@ -13,7 +13,10 @@ export interface CapabilitiesResponse {
   embedding_provider: string;
   embedding_model: string;
   embedding_dimensions: number;
+  embedding_quota?: Record<string, number>;
+  embedding_usage?: Record<string, number>;
   workspace_auth_enforced: boolean;
+  workspace_rename_enabled?: boolean;
 }
 
 export interface WorkspaceCredentials {
@@ -32,9 +35,11 @@ export interface DocumentItem {
   chunks_indexed?: number;
   size_bytes?: number;
   status?: string;
-  created_at?: string;
-  indexed_at?: string;
+  created_at?: string | null;
+  indexed_at?: string | null;
   media_type?: string;
+  analytics_ready?: boolean;
+  semantic_ready?: boolean;
 }
 
 export interface SourceItem {
@@ -45,6 +50,7 @@ export interface SourceItem {
   text?: string;
   content?: string;
   metadata?: Record<string, unknown>;
+  rank?: number;
 }
 
 export interface RAGResponse {
@@ -53,6 +59,103 @@ export interface RAGResponse {
   retrieve_ms?: number;
   generate_ms?: number;
 }
+
+export type ChatProfile = "quick" | "intelligent" | "deep";
+export type FeedbackCategory = "helpful" | "not_helpful" | "incorrect_answer" | "missing_documents" | "incorrect_citation" | "incomplete_analysis" | "calculation_concern" | "other";
+
+export interface ExecutionRecord {
+  execution_id: string;
+  intent: string;
+  strategy: string;
+  status: string;
+  available_document_ids: string[];
+  selected_document_ids: string[];
+  ready_document_ids: string[];
+  workspace_ready_document_ids?: string[];
+  candidate_document_ids?: string[];
+  examined_document_ids?: string[];
+  attempted_document_ids: string[];
+  retrieved_document_ids: string[];
+  represented_document_ids: string[];
+  cited_document_ids: string[];
+  reused_document_ids?: string[];
+  historical_execution_id?: string | null;
+  reconciled_document_count?: number;
+  coverage_required?: boolean;
+  document_generations?: Record<string, string>;
+  uncovered_documents: {document_id: string; filename?: string; reason?: string}[];
+  excluded_documents?: {document_id: string; filename?: string; reason?: string}[];
+  limitations: string[];
+  timings?: Record<string, number>;
+  provider_status?: Record<string, string>;
+}
+
+export interface ConversationTurn {
+  turn_id: string;
+  question: string;
+  answer: string;
+  created_at: string;
+  sources: SourceItem[];
+  historical_source_notices?: string[];
+  reconciled_document_ids?: string[] | null;
+  execution?: ExecutionRecord;
+  calculations?: AnalyticsResult[];
+  feedback?: {category: FeedbackCategory; comment?: string} | null;
+  corrective_action?: string | null;
+}
+
+export interface Conversation {
+  conversation_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  turns: ConversationTurn[];
+  summary?: string;
+}
+
+export type ConversationSummary = Pick<Conversation, "conversation_id" | "title" | "updated_at">;
+
+export interface ConversationPage {
+  conversations: ConversationSummary[];
+  next_offset: number | null;
+}
+
+export interface IngestionFile {
+  id: string;
+  filename: string;
+  state: string;
+  error_code?: string;
+  message?: string;
+  chunks_total?: number;
+  chunks_completed?: number;
+  pages_total?: number;
+  pages_completed?: number;
+  analytics_ready?: boolean;
+  document_id?: string;
+  next_retry_at?: string | number;
+  next_attempt_at?: number;
+}
+
+export interface IngestionBatch {
+  id: string;
+  state: string;
+  files: IngestionFile[];
+  counts: Record<string, number>;
+  total_files: number;
+  next_retry_at?: string | number;
+  created_at?: number;
+}
+
+export interface StorageCapacity {
+  profile: string;
+  usage: Record<string, number>;
+  limits: Record<string, number>;
+  reserved: Record<string, number>;
+  disk?: Record<string, number | boolean>;
+  cleanup?: Record<string, number>;
+}
+
+export type IngestionAction = "pause" | "resume" | "cancel" | "retry";
 
 export type AgentMode =
   | "agentic_research"
@@ -127,10 +230,10 @@ export interface AgentResponse {
   uncovered_document_ids: string[];
 }
 
-export type NumericOp = "sum" | "mean" | "median" | "min" | "max" | "count";
+export type NumericOp = "sum" | "mean" | "median" | "min" | "max" | "count" | "distinct_count" | "std" | "var" | "percentile";
 export interface AnalyticsRequest {
   document_id: string;
-  operation: "inspect" | "describe" | "aggregate" | "group_by" | "correlation" | "period_comparison" | "filter";
+  operation: "inspect" | "describe" | "aggregate" | "group_by" | "correlation" | "period_comparison" | "filter" | "top_n" | "duplicates" | "quality";
   sheet_name?: string;
   column?: string;
   group_col?: string;
@@ -139,6 +242,8 @@ export interface AnalyticsRequest {
   op?: NumericOp;
   offset?: number;
   limit?: number;
+  percentile?: number;
+  descending?: boolean;
   filters?: { column: string; op: "eq" | "ne" | "gt" | "gte" | "lt" | "lte" | "contains"; value: string | number }[];
 }
 
@@ -147,6 +252,8 @@ export interface AnalyticsResult {
   operation: string;
   document_id: string;
   sheet_name?: string;
+  source_version?: number;
+  source_generation?: string;
   row_count: number;
   row_scope: Record<string, unknown>;
   is_complete: boolean;

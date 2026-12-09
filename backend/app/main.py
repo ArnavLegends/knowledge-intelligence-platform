@@ -14,6 +14,7 @@ from app.core.exceptions import error_payload, register_exception_handlers
 from app.core.logging import setup_logging
 from app.core.workspace_registry import get_workspace_registry
 from app.middleware.request_logging import RequestLoggingMiddleware
+from app.services.documents.jobs import get_ingestion_jobs
 
 
 @asynccontextmanager
@@ -21,10 +22,15 @@ async def lifespan(app: FastAPI):
     """Initialize application services on startup and clean up on shutdown."""
     setup_logging()
     get_workspace_registry()
-    yield
-    from app.core.async_executor import shutdown_executor
+    jobs = get_ingestion_jobs()
+    jobs.start()
+    try:
+        yield
+    finally:
+        from app.core.async_executor import shutdown_executor
 
-    shutdown_executor(wait=False)
+        jobs.stop()
+        shutdown_executor(wait=False)
 
 
 app = FastAPI(
@@ -47,8 +53,10 @@ _upload_slots = BoundedSemaphore(4)
 @app.middleware("http")
 async def bound_uploads(request: Request, call_next):
     path = request.url.path.rstrip("/")
+    is_batch = path == "/api/v1/ingestion/batches"
     is_upload = request.method == "POST" and (
-        path == "/api/v1/documents"
+        is_batch
+        or path == "/api/v1/documents"
         or (path.startswith("/api/v1/documents/") and path.endswith("/replace"))
     )
     if not is_upload:
@@ -63,7 +71,11 @@ async def bound_uploads(request: Request, call_next):
                 "Send the upload with a Content-Length header.",
             ),
         )
-    if length > get_capacity_profile().max_upload_bytes + 64 * 1024:
+    capacity = get_capacity_profile()
+    upload_limit = (
+        capacity.max_temporary_bytes if is_batch else capacity.max_upload_bytes
+    )
+    if length < 0 or length > upload_limit + 64 * 1024:
         return JSONResponse(
             status_code=413,
             content=error_payload(
@@ -94,7 +106,7 @@ def health_check() -> dict[str, str]:
 def readiness_check() -> dict[str, str]:
     """Return application-level readiness to serve requests."""
     report = {"status": "ready"}
-    if settings.deployment_profile == "local" and settings.dev_startup_id:
+    if settings.deployment_profile != "cloud" and settings.dev_startup_id:
         report["startup_id"] = settings.dev_startup_id
     return report
 

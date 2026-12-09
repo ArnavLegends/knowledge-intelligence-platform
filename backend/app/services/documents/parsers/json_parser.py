@@ -1,57 +1,121 @@
-"""JSON document parser with bounded depth and path flattening."""
-
-from __future__ import annotations
+"""JSON extraction with stable value paths and explicit truncation limits."""
 
 import json
+import math
+from collections.abc import Iterator
 from typing import Any
 
 from app.core.exceptions import DocumentParseError
-from app.services.documents.parsers.base import DocumentParser, ParseResult
+from app.services.documents.parsers.base import (
+    MAX_EXTRACTED_CHARS,
+    DocumentParser,
+    LocatedPart,
+    ParseResult,
+    join_bounded_parts,
+)
 
-_MAX_LINES = 5000
+_MAX_ENTRIES = 5000
+_MAX_DEPTH = 128
 
 
-def _flatten_json(
-    obj: Any, prefix: str = "$", out: list[str] | None = None
-) -> list[str]:
-    if out is None:
-        out = []
-    if len(out) >= _MAX_LINES:
-        return out
+def _invalid_number(_value: str) -> None:
+    raise ValueError("Non-finite JSON number")
+
+
+def _finite_float(value: str) -> float:
+    parsed = float(value)
+    if not math.isfinite(parsed):
+        _invalid_number(value)
+    return parsed
+
+
+def _unique_object(entries: list[tuple[str, Any]]) -> dict[str, Any]:
+    result = dict(entries)
+    if len(result) != len(entries):
+        raise ValueError("Duplicate JSON property")
+    return result
+
+
+def _flatten(obj: Any, path: str = "$", depth: int = 0) -> Iterator[LocatedPart]:
+    if depth > _MAX_DEPTH:
+        raise DocumentParseError(
+            "JSON is nested too deeply. Split the file and upload it again."
+        )
     if isinstance(obj, dict):
-        for k, v in obj.items():
-            _flatten_json(v, f"{prefix}.{k}", out)
+        for key, value in obj.items():
+            part = (
+                f".{key}"
+                if key.isidentifier()
+                else f"[{json.dumps(key, ensure_ascii=True)}]"
+            )
+            yield from _flatten(value, f"{path}{part}", depth + 1)
     elif isinstance(obj, list):
-        for idx, item in enumerate(obj):
-            _flatten_json(item, f"{prefix}[{idx}]", out)
+        for index, value in enumerate(obj):
+            yield from _flatten(value, f"{path}[{index}]", depth + 1)
     else:
-        out.append(f"{prefix}: {obj}")
-    return out
+        text = str(obj).encode("utf-8", errors="backslashreplace").decode("utf-8")
+        yield f"{path}: {text}", {"path": path}
 
 
 class JsonParser(DocumentParser):
-    """Parses JSON files into path-indexed text."""
-
     name = "json"
     extensions = (".json",)
     media_types = ("application/json",)
 
     def parse(self, filename: str, content: bytes) -> ParseResult:
         try:
-            data = json.loads(content.decode("utf-8-sig"))
-        except Exception as exc:
-            raise DocumentParseError(f"Invalid JSON file: {exc}") from exc
+            data = json.loads(
+                content,
+                parse_constant=_invalid_number,
+                parse_float=_finite_float,
+                object_pairs_hook=_unique_object,
+            )
+        except json.JSONDecodeError as exc:
+            raise DocumentParseError(
+                f"Invalid JSON file at line {exc.lineno}, column {exc.colno}."
+            ) from None
+        except RecursionError:
+            raise DocumentParseError(
+                "JSON is nested too deeply. Split the file and upload it again."
+            ) from None
+        except (ValueError, UnicodeError):
+            raise DocumentParseError(
+                "Invalid JSON file: check its encoding, numeric values and duplicate "
+                "properties."
+            ) from None
 
-        lines = _flatten_json(data)
-        if not lines:
+        truncated = False
+
+        def bounded_parts() -> Iterator[LocatedPart]:
+            nonlocal truncated
+            for index, part in enumerate(_flatten(data)):
+                if index >= _MAX_ENTRIES:
+                    truncated = True
+                    return
+                yield part
+
+        text, spans, text_truncated = join_bounded_parts(
+            bounded_parts(), "\n", limit=MAX_EXTRACTED_CHARS
+        )
+        truncated |= text_truncated
+        if not spans and not truncated:
             raise DocumentParseError("JSON file contains no extractable values.")
-
         return ParseResult(
-            text="\n".join(lines),
-            media_type="application/json",
+            text=text,
+            source_spans=spans,
+            media_type=self.media_types[0],
             metadata={
                 "format": "json",
                 "root_type": type(data).__name__,
-                "entry_count": len(lines),
+                "entry_count": len(spans),
+                "truncated": int(truncated),
+                "completeness": "none"
+                if not text
+                else "partial"
+                if truncated
+                else "complete",
+                "warnings": "JSON extraction was truncated by entry or text limits."
+                if truncated
+                else "",
             },
         )

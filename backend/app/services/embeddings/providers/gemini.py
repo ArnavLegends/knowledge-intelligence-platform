@@ -1,9 +1,12 @@
 """Gemini embedding provider adapter."""
 
+import math
+
 from google import genai
 from google.genai import types
 
-from app.core.exceptions import EmbeddingProviderError, EmbeddingRateLimitError
+from app.core.exceptions import EmbeddingProviderError
+from app.core.provider_errors import provider_error
 from app.services.embeddings.base import EmbeddingProvider
 from app.services.embeddings.models import Embedding, EmbeddingRequest
 
@@ -31,9 +34,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         else:
             http_opts = types.HttpOptions(
                 timeout=int(timeout_seconds * 1000),
-                retry_options=types.HttpRetryOptions(
-                    attempts=2, http_status_codes=[503]
-                ),
+                retry_options=types.HttpRetryOptions(attempts=1),
             )
             self._client = genai.Client(api_key=api_key, http_options=http_opts)
         self._default_model = model
@@ -44,9 +45,15 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
         return "gemini"
 
     def embed(self, request: EmbeddingRequest) -> list[Embedding]:
+        embeddings, _ = self.embed_with_usage(request)
+        return embeddings
+
+    def embed_with_usage(
+        self, request: EmbeddingRequest
+    ) -> tuple[list[Embedding], int | None]:
         model = request.model or self._default_model
         if not request.inputs:
-            return []
+            return [], None
 
         contents = [
             types.Content(parts=[types.Part.from_text(text=inp.text)])
@@ -69,13 +76,7 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
 
             response = self._client.models.embed_content(**kwargs)
         except Exception as e:
-            if getattr(e, "code", None) == 429:
-                raise EmbeddingRateLimitError(
-                    "The embedding quota was reached. Retry shortly."
-                ) from None
-            raise EmbeddingProviderError(
-                "Gemini embeddings are temporarily unavailable."
-            ) from e
+            raise provider_error(e, embedding=True) from None
 
         if not response.embeddings or len(response.embeddings) != len(request.inputs):
             num_embeds = len(response.embeddings) if response.embeddings else 0
@@ -110,4 +111,16 @@ class GeminiEmbeddingProvider(EmbeddingProvider):
                 )
             )
 
-        return embeddings
+        counts = [
+            getattr(getattr(item, "statistics", None), "token_count", None)
+            for item in response.embeddings
+        ]
+        tokens = (
+            sum(map(math.ceil, counts))
+            if all(
+                isinstance(count, (int, float)) and math.isfinite(count) and count >= 0
+                for count in counts
+            )
+            else None
+        )
+        return embeddings, tokens

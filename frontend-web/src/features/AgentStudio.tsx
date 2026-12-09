@@ -1,8 +1,9 @@
+import { Markdown } from "../components/Markdown";
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, Download, Play } from "lucide-react";
 import { ResponseBlockRenderer } from "../components/ResponseBlockRenderer";
-import { download, ErrorMessage, Markdown, PageTitle, Passage, Scope, useRequestSignal } from "../components/ui";
+import { download, ErrorMessage, PageTitle, Passage, Scope, useRequestSignal } from "../components/ui";
 import { kipApi } from "../services/api";
 import type { AgentMode, AgentResponse, DocumentItem, ExecutionProfile, SourceItem, WorkspaceCredentials } from "../types/api";
 
@@ -24,7 +25,10 @@ const stopping: Record<string, string> = {
   invalid_action_limit: "The planner could not produce a valid action within the repair budget.",
 };
 
-export function AgentStudio({credentials, docs, dark}: {credentials: WorkspaceCredentials; docs: DocumentItem[]; dark: boolean}) {
+export function AgentStudio({credentials, docs, dark, reportId, selectReport}: {
+  credentials: WorkspaceCredentials; docs: DocumentItem[]; dark: boolean;
+  reportId?: string; selectReport: (id?: string, replace?: boolean) => void;
+}) {
   const qc = useQueryClient();
   const signalForRequest = useRequestSignal();
   const historyKey = ["workspace", credentials.workspaceId, "agent"];
@@ -34,26 +38,30 @@ export function AgentStudio({credentials, docs, dark}: {credentials: WorkspaceCr
   const [scope, setScope] = useState<string[]>([]);
   const [summaryStyle, setSummaryStyle] = useState<"individual" | "combined">("individual");
   const [task, setTask] = useState("");
-  const [result, setResult] = useState<AgentResponse>();
+  const [completed, setCompleted] = useState<AgentResponse>();
   const [source, setSource] = useState<SourceItem>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [panel, setPanel] = useState<"report" | "evidence" | "trace">("report");
   const workflow = workflows.find((item) => item.id === mode)!;
-  const available = scope.length || docs.length;
+  const selected = scope.filter((id) => docs.some((doc) => doc.document_id === id));
+  const available = scope.length ? selected.length : docs.length;
   const needsTwo = mode === "multi_doc_comparison" || mode === "contradiction_analysis";
+  const saved = history.data?.find((entry) => entry.payload.result.run_id === reportId);
+  const result = !busy && reportId ? saved?.payload.result ?? (completed?.run_id === reportId ? completed : undefined) : undefined;
 
   async function run() {
     if (busy || !task.trim() || available < (needsTwo ? 2 : 1)) return;
     const signal = signalForRequest();
-    setBusy(true); setError(""); setResult(undefined); setPanel("report");
+    setBusy(true); setError(""); setCompleted(undefined); setPanel("report");
     try {
       const report = await kipApi.runAgent(credentials, {
         task: task.trim(), mode, profile, summary_style: summaryStyle,
-        document_ids: scope.length ? scope : undefined,
+        document_ids: scope.length ? selected : undefined,
       }, signal);
-      setResult(report);
       await kipApi.saveHistory(credentials, "agent", report.run_id.replace("_", "-"), {task, result: report}, signal);
+      setCompleted(report);
+      selectReport(report.run_id);
       void qc.invalidateQueries({queryKey: historyKey});
     } catch (reason) { if (!signal?.aborted) setError(reason instanceof Error ? reason.message : "The workflow did not complete."); }
     finally { setBusy(false); }
@@ -68,6 +76,7 @@ export function AgentStudio({credentials, docs, dark}: {credentials: WorkspaceCr
     </div>
     <form className="panel stack" onSubmit={(event) => {event.preventDefault(); void run();}}>
       <Scope docs={docs} selected={scope} onChange={setScope} />
+      {scope.length !== selected.length && <p className="notice">Some selected documents are no longer searchable.</p>}
       <div className="form-row">
         <label>Execution depth<select value={profile} onChange={(event) => setProfile(event.target.value as ExecutionProfile)}>
           <option value="quick">Quick</option><option value="intelligent">Intelligent</option><option value="deep_research">Deep</option>
@@ -83,9 +92,11 @@ export function AgentStudio({credentials, docs, dark}: {credentials: WorkspaceCr
       </div>
       <ErrorMessage>{error}</ErrorMessage>
     </form>
+    {reportId && history.isSuccess && !busy && !result && <ErrorMessage>This report is unavailable in the current workspace.</ErrorMessage>}
+    {reportId && history.isError && <ErrorMessage>{history.error.message}</ErrorMessage>}
     {history.data && history.data.length > 0 && <div className="panel"><label>Recent reports<select value={result?.run_id ?? ""} onChange={(event) => {
       const entry = history.data.find((item) => item.payload.result.run_id === event.target.value);
-      if (entry) {setResult(entry.payload.result); setTask(entry.payload.task); setPanel("report");}
+      if (entry) {selectReport(entry.payload.result.run_id); setTask(entry.payload.task); setPanel("report"); setSource(undefined);}
     }}><option value="" disabled>Open a saved report</option>{history.data.map((entry) => <option key={entry.entry_id} value={entry.payload.result.run_id}>{entry.payload.task}</option>)}</select></label></div>}
     {result && <div className="panel stack">
       <div className="spread"><h2>Workflow report <span className="status">{result.status}</span></h2><button className="button" onClick={() => download(JSON.stringify(result, null, 2), "kip-agent-report.json", "application/json")}><Download size={16} /> Export report</button></div>
@@ -93,7 +104,7 @@ export function AgentStudio({credentials, docs, dark}: {credentials: WorkspaceCr
       {result.selected_document_ids.length > 0 && <p className="muted">{result.selected_document_ids.length} selected · {result.examined_document_ids.length} represented in synthesis · {result.uncovered_document_ids.length} uncovered</p>}
       {result.uncovered_document_ids.length > 0 && <p className="notice">Uncovered documents: {result.uncovered_document_ids.map((id) => docs.find((doc) => doc.document_id === id)?.filename ?? id).join(", ")}</p>}
       {result.warnings.map((warning) => <p key={warning} className="notice">{warning}</p>)}
-      <div className="actions">{(["report", "evidence", "trace"] as const).map((section) => <button key={section} className={`button ${panel === section ? "selected" : ""}`} onClick={() => setPanel(section)}>{section}</button>)}</div>
+      <div className="actions" aria-label="Report view">{(["report", "evidence", "trace"] as const).map((section) => <button key={section} className={`button ${panel === section ? "selected" : ""}`} aria-pressed={panel === section} onClick={() => setPanel(section)}>{section}</button>)}</div>
       {panel === "report" && <>
         <Markdown text={result.report} onCitation={(id) => setSource(result.evidence.find((item) => item.evidence_id === id))} />
         <ResponseBlockRenderer blocks={result.blocks.filter((block) => !["heading", "paragraph"].includes(block.type))} dark={dark} />

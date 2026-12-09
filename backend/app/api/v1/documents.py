@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from pydantic import BaseModel
 
 from app.core.async_executor import ExecutorOverloadedError, run_blocking
@@ -75,6 +75,7 @@ class WorkspaceDocumentItem(BaseModel):
     size_bytes: int = 0
     parser: str = ""
     status: str = "indexed"
+    created_at: str | None = None
     indexed_at: str | None = None
 
 
@@ -260,9 +261,20 @@ async def reindex_workspace(
 async def list_workspace_documents(
     indexing_service: Annotated[DocumentIndexingService, Depends(get_indexing_service)],
     workspace_id: Annotated[str, Depends(get_workspace_id)] = "default",
+    limit: Annotated[int, Query(ge=1, le=200)] = 100,
+    offset: Annotated[int, Query(ge=0)] = 0,
+    search: Annotated[str, Query(max_length=128)] = "",
+    file_type: Annotated[str, Query(max_length=16)] = "",
 ) -> list[WorkspaceDocumentItem]:
     """List documents and metadata belonging strictly to the requested workspace."""
-    docs = await run_document_operation(indexing_service.list_documents, workspace_id)
+    docs = await run_document_operation(
+        indexing_service.list_documents,
+        workspace_id,
+        limit,
+        offset,
+        search.strip(),
+        file_type.strip().lstrip("."),
+    )
     return [
         WorkspaceDocumentItem(
             document_id=d.get("document_id", d.get("id", "")),
@@ -272,12 +284,23 @@ async def list_workspace_documents(
             size_bytes=d.get("size_bytes", 0),
             parser=d.get("parser", ""),
             status=d.get("status", "indexed"),
-            indexed_at=(
-                d.get("indexed_at") or d.get("updated_at") or d.get("created_at")
-            ),
+            created_at=d.get("created_at"),
+            indexed_at=d.get("indexed_at"),
         )
         for d in docs
     ]
+
+
+@router.post("/documents/{document_id}/rebuild-derived")
+async def rebuild_derived_document(
+    document_id: str,
+    indexing_service: Annotated[DocumentIndexingService, Depends(get_indexing_service)],
+    workspace_id: Annotated[str, Depends(get_workspace_id)],
+) -> dict[str, int]:
+    count = await run_document_operation(
+        indexing_service.rebuild_derived_document, document_id, workspace_id
+    )
+    return {"passages_rebuilt": count}
 
 
 @router.delete("/documents/{document_id}", response_model=DocumentDeleteResponse)
@@ -303,3 +326,18 @@ async def delete_document(
         workspace_id=workspace_id,
         message=f"Document '{document_id}' deleted successfully from workspace.",
     )
+
+
+@router.delete("/documents/{document_id}/versions/{version_id}")
+async def remove_document_version(
+    document_id: str,
+    version_id: str,
+    indexing_service: Annotated[DocumentIndexingService, Depends(get_indexing_service)],
+    workspace_id: Annotated[str, Depends(get_workspace_id)],
+) -> dict[str, bool]:
+    removed = await run_document_operation(
+        indexing_service.remove_version, document_id, version_id, workspace_id
+    )
+    if not removed:
+        raise NotFoundError("Historical document version not found in this workspace.")
+    return {"deleted": True}

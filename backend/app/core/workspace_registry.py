@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from typing import Any
 
 from app.core.config import settings
+from app.services.intelligence.history_sources import redact_archived_sources
 
 BROWSER_COOKIE = "kip_browser_session"
 BROWSER_SESSION_TTL = 30 * 24 * 60 * 60
@@ -87,7 +88,19 @@ class WorkspaceRegistry:
                     updated_at TEXT NOT NULL, payload TEXT NOT NULL,
                     PRIMARY KEY (workspace_id, entry_id)
                 );
+                CREATE TABLE IF NOT EXISTS conversations (
+                    workspace_id TEXT NOT NULL, conversation_id TEXT NOT NULL,
+                    updated_at TEXT NOT NULL, payload TEXT NOT NULL,
+                    revision INTEGER NOT NULL,
+                    PRIMARY KEY (workspace_id, conversation_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_conversations_recent
+                    ON conversations (workspace_id, updated_at DESC);
             """)
+
+    def conversation_connection(self):
+        """Open a transactional connection to the workspace-owned conversation table."""
+        return self._get_connection()
 
     def browser_workspaces(self, session_token: str | None) -> list[dict[str, Any]]:
         if not session_token:
@@ -154,6 +167,8 @@ class WorkspaceRegistry:
         self, workspace_id: str, entry_id: str, kind: str, payload: dict
     ) -> None:
         with self._lock, self._get_connection() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            redact_archived_sources(conn, workspace_id, payload)
             conn.execute(
                 """INSERT INTO workspace_history VALUES (?, ?, ?, ?, ?)
                    ON CONFLICT (workspace_id, entry_id) DO UPDATE SET
@@ -291,6 +306,14 @@ class WorkspaceRegistry:
                 (now_iso, workspace_id.strip()),
             )
             return cursor.rowcount > 0
+
+    def rename_workspace(self, workspace_id: str, name: str) -> dict[str, Any] | None:
+        with self._lock, self._get_connection() as conn:
+            renamed = conn.execute(
+                "UPDATE workspaces SET name=? WHERE workspace_id=? AND is_active=1",
+                (name, workspace_id),
+            ).rowcount
+        return self.get_workspace(workspace_id) if renamed else None
 
     def get_workspace(self, workspace_id: str) -> dict[str, Any] | None:
         """Retrieve workspace record metadata (without token hash)."""

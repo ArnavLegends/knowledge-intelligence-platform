@@ -1,12 +1,13 @@
-import { useState } from "react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { lazy, Suspense, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, BarChart3, Bot, ChevronRight, Cpu, FileText, Layers3, MessageSquare, Upload, Zap } from "lucide-react";
-import { DocumentName, DocumentStatus, documentType, ErrorMessage, formatBytes, indexedDate, PageTitle } from "../components/ui";
-import { SystemStatus } from "../components/SystemStatus";
+import { documentDate, DocumentName, DocumentStatus, documentType, ErrorMessage, formatBytes, indexedDate, PageTitle } from "../components/ui";
+import { SystemStatus, type BackendState } from "../components/SystemStatus";
 import { kipApi } from "../services/api";
 import type { CapabilitiesResponse, DocumentItem, WorkspaceCredentials } from "../types/api";
 import type { SavedReport } from "./AgentStudio";
+
+const KnowledgeActivityChart = lazy(() => import("../components/KnowledgeActivityChart"));
 
 const quickActions = [
   { section: "documents", title: "Upload documents", detail: "Add and index source files", icon: Upload },
@@ -16,11 +17,11 @@ const quickActions = [
 ] as const;
 
 interface OverviewProps {
-  docs: DocumentItem[];
+  docs?: DocumentItem[];
   credentials: WorkspaceCredentials;
   caps?: CapabilitiesResponse;
   navigate: (section: typeof quickActions[number]["section"]) => void;
-  healthy: boolean;
+  state: BackendState;
 }
 
 function localDateKey(date: Date): string {
@@ -59,19 +60,7 @@ function KnowledgeActivity({ docs }: { docs: DocumentItem[] }) {
       </select>
     </div>
     {total ? <figure className="activity-chart" aria-label={`${total} current documents indexed in the last ${days} days`}>
-      <ResponsiveContainer width="100%" height={220}>
-        <AreaChart data={points} margin={{ top: 12, right: 16, left: 0, bottom: 0 }}>
-          <defs><linearGradient id="knowledge-activity-fill" x1="0" x2="0" y1="0" y2="1">
-            <stop offset="0%" stopColor="var(--primary)" stopOpacity={0.28} />
-            <stop offset="100%" stopColor="var(--primary)" stopOpacity={0.02} />
-          </linearGradient></defs>
-          <CartesianGrid vertical={false} stroke="var(--border)" />
-          <XAxis dataKey="label" axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 12 }} minTickGap={24} />
-          <YAxis allowDecimals={false} width={32} axisLine={false} tickLine={false} tick={{ fill: "var(--muted)", fontSize: 12 }} />
-          <Tooltip contentStyle={{ background: "var(--surface)", color: "var(--text)", borderColor: "var(--border)", borderRadius: 8 }} />
-          <Area type="monotone" name="Documents" dataKey="documents" stroke="var(--primary)" strokeWidth={2.5} fill="url(#knowledge-activity-fill)" activeDot={{ r: 5 }} isAnimationActive={false} />
-        </AreaChart>
-      </ResponsiveContainer>
+      <Suspense fallback={<p className="panel item-skeleton" role="status">Loading the activity chart…</p>}><KnowledgeActivityChart points={points} /></Suspense>
       <details className="activity-data">
         <summary>View daily document counts</summary>
         <table><thead><tr><th scope="col">Date</th><th scope="col">Documents</th></tr></thead><tbody>{points.map((point) => <tr key={point.label}><td>{point.label}</td><td>{point.documents}</td></tr>)}</tbody></table>
@@ -80,17 +69,24 @@ function KnowledgeActivity({ docs }: { docs: DocumentItem[] }) {
   </section>;
 }
 
-export function Overview({ docs, credentials, caps, navigate, healthy }: OverviewProps) {
+export function Overview({ docs, credentials, caps, navigate, state }: OverviewProps) {
   const history = useQuery({
     queryKey: ["workspace", credentials.workspaceId, "agent"],
     queryFn: ({ signal }) => kipApi.history<SavedReport>(credentials, "agent", signal),
   });
-  const chunks = docs.reduce((sum, doc) => sum + (doc.chunks_indexed ?? doc.chunk_count ?? 0), 0);
-  const storage = docs.reduce((sum, doc) => sum + (doc.size_bytes ?? 0), 0);
-  const recent = [...docs].sort((a, b) => (indexedDate(b)?.getTime() ?? 0) - (indexedDate(a)?.getTime() ?? 0)).slice(0, 4);
+  const capacity = useQuery({
+    queryKey: ["workspace", credentials.workspaceId, "storage-capacity"],
+    queryFn: ({signal}) => kipApi.storageCapacity(credentials, signal),
+    retry: false,
+  });
+  const chunks = docs?.reduce((sum, doc) => sum + (doc.chunks_indexed ?? doc.chunk_count ?? 0), 0);
+  const sourceBytes = capacity.data?.usage.source_bytes;
+  const chunkLimit = capacity.data?.limits.chunks ?? caps?.max_chunks_per_workspace;
+  const newest = (doc: DocumentItem) => (documentDate(doc.created_at) ?? indexedDate(doc))?.getTime() ?? 0;
+  const recent = docs ? [...docs].sort((a, b) => newest(b) - newest(a)).slice(0, 4) : [];
   const metrics = [
-    { label: "Documents", value: docs.length.toLocaleString(), detail: `${formatBytes(storage)} in active sources`, icon: FileText, tone: "teal" },
-    { label: "Indexed chunks", value: chunks.toLocaleString(), detail: caps && `Limit ${caps.max_chunks_per_workspace.toLocaleString()}`, icon: Layers3, tone: "violet" },
+    { label: "Documents", value: docs?.length.toLocaleString() ?? "—", detail: sourceBytes != null ? `${formatBytes(sourceBytes)} in retained sources` : undefined, icon: FileText, tone: "teal" },
+    { label: "Indexed chunks", value: chunks?.toLocaleString() ?? "—", detail: chunkLimit != null ? `Limit ${chunkLimit.toLocaleString()}` : undefined, icon: Layers3, tone: "violet" },
     { label: "Saved reports", value: history.data?.length.toLocaleString() ?? "—", detail: history.isError ? "History unavailable" : undefined, icon: Zap, tone: "amber" },
     { label: "AI provider", value: caps?.llm_provider ?? "—", detail: caps?.llm_model, icon: Cpu, tone: "blue" },
   ];
@@ -104,7 +100,7 @@ export function Overview({ docs, credentials, caps, navigate, healthy }: Overvie
       </div>
     ))}</div>
     <div className="overview-grid">
-      <KnowledgeActivity docs={docs} />
+      {docs ? <KnowledgeActivity docs={docs} /> : <div className="panel muted">Index activity is unavailable until the workspace inventory loads.</div>}
       <section className="panel stack overview-quick">
         <h2 className="section-title"><Zap size={19} /> Quick actions</h2>
         <div className="quick-list">{quickActions.map(({ section, title, detail, icon: Icon }, index) => (
@@ -124,9 +120,9 @@ export function Overview({ docs, credentials, caps, navigate, healthy }: Overvie
               <td><DocumentStatus status={doc.status} /></td><td>{date ? date.toLocaleDateString(undefined, { month: "short", day: "numeric" }) : "—"}</td>
             </tr>;
           })}</tbody>
-        </table></div> : <div className="dashboard-empty">Upload a file to start your library.</div>}
+        </table></div> : <div className="dashboard-empty">{docs ? "Upload a file to start your library." : "Workspace inventory unavailable."}</div>}
       </section>
-      <section className="panel stack overview-system"><h2 className="section-title"><Cpu size={19} /> System &amp; models</h2><SystemStatus caps={caps} healthy={healthy} /></section>
+      <section className="panel stack overview-system"><h2 className="section-title"><Cpu size={19} /> System &amp; models</h2><SystemStatus caps={caps} state={state} /></section>
     </div>
     <section className="panel stack">
       <div className="spread"><h2 className="section-title"><Bot size={19} /> Recent workflow activity</h2><button className="text-button" onClick={() => navigate("agents")}>Open Agent Studio <ArrowRight size={15} /></button></div>

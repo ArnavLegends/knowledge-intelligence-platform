@@ -1,11 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { FileCode, FileSpreadsheet, FileText, Presentation } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import rehypeKatex from "rehype-katex";
-import remarkGfm from "remark-gfm";
-import remarkMath from "remark-math";
-import "katex/dist/katex.min.css";
 import type { DocumentItem, SourceItem } from "../types/api";
 
 export function download(text: string, name: string, mime = "text/plain") {
@@ -39,41 +34,71 @@ export function PageTitle({ title, description, children }: {title: string; desc
   return <div className="page-title"><div><h1>{title}</h1>{description && <p className="muted">{description}</p>}</div>{children}</div>;
 }
 
-export function Scope({ docs, selected, onChange }: {docs: DocumentItem[]; selected: string[]; onChange: (next: string[]) => void}) {
-  return <details className="scope"><summary>Document scope · {selected.length ? `${selected.length} selected` : "All documents"}</summary>
-    <div className="scope-list">{docs.length ? docs.map((doc) => <label key={doc.document_id}>
-      <input type="checkbox" checked={selected.includes(doc.document_id)} onChange={(event) => onChange(event.target.checked
-        ? [...selected, doc.document_id] : selected.filter((id) => id !== doc.document_id))} /> {doc.filename}
-    </label>) : <p className="muted">Upload a document to set a scope.</p>}</div>
+export function Scope({ docs, selected, onChange, explicitEmpty, disabled }: {
+  docs: DocumentItem[]; selected: string[]; onChange: (next: string[]) => void; explicitEmpty?: boolean; disabled?: boolean;
+}) {
+  const [search, setSearch] = useState("");
+  const matches = docs.filter((doc) => doc.filename.toLowerCase().includes(search.trim().toLowerCase()));
+  return <details className="scope"><summary>Document scope · {selected.length ? `${selected.length} selected` : explicitEmpty ? "No documents selected" : "All documents"}</summary>
+    {(docs.length > 12 || selected.length > 0 || explicitEmpty) && <div className="actions scope-tools">
+      {docs.length > 12 && <input type="search" aria-label="Find a document for the scope" placeholder="Find a document" value={search} onChange={(event) => setSearch(event.currentTarget.value)} />}
+      {(selected.length > 0 || explicitEmpty) && <button type="button" className="button compact" disabled={disabled} onClick={() => onChange([])}>Use all documents</button>}
+    </div>}
+    <div className="scope-list">{matches.length ? matches.map((doc) => <label key={doc.document_id}>
+      <input type="checkbox" disabled={disabled} checked={selected.includes(doc.document_id)} onChange={(event) => onChange(event.target.checked
+        ? [...selected, doc.document_id] : selected.filter((id) => id !== doc.document_id))} /> <span>{doc.filename}</span>
+    </label>) : <p className="muted">{docs.length ? "No matching documents." : "No searchable documents are available."}</p>}</div>
   </details>;
 }
 
-export function Markdown({text, onCitation}: {text: string; onCitation?: (key: string) => void}) {
-  const content = onCitation ? text.split(/(```[\s\S]*?```|`[^`\n]+`)/g).map((part, index) => index % 2 ? part : part.replace(/\[(E\d+|Source \d+)\](?!\()/g, (_match, key: string) => `[${key}](#kip-citation-${key.replace(" ", "-")})`)).join("") : text;
-  return <div className="markdown"><ReactMarkdown remarkPlugins={[remarkGfm, remarkMath]} rehypePlugins={[[rehypeKatex, {trust: false, maxExpand: 100, maxSize: 10}]]} components={{
-    a: ({href, children}) => href?.startsWith("#kip-citation-") && onCitation ?
-      <button type="button" className="citation" onClick={() => onCitation(href.slice(14).replace("Source-", "Source "))}>{children}</button> :
-      <a href={href} target="_blank" rel="noreferrer noopener">{children}</a>,
-    img: ({alt}) => <span>{alt}</span>,
-  }}>{content}</ReactMarkdown></div>;
-}
-
-export function Passage({source, onClose}: {source: SourceItem; onClose: () => void}) {
+export function Modal({title, onClose, children, pending, className}: {
+  title: string; onClose: () => void; children: ReactNode; pending?: boolean; className?: string;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current?.showModal(); }, []);
-  const meta = source.metadata ?? {};
-  const locators = [["Page", meta.page ?? meta.page_number], ["Sheet", meta.sheet ?? meta.sheet_name],
-    ["Slide", meta.slide ?? meta.slide_number], ["Row", meta.row ?? meta.row_number], ["Chunk", meta.chunk_index]];
-  return <dialog ref={ref} onClose={onClose} className="dialog"><div className="stack">
-    <h2>{source.filename || "Source passage"}</h2>
-    <div className="muted">{locators.filter(([, value]) => value != null).map(([label, value]) => `${label} ${String(value)}`).join(" · ")}</div>
-    <pre className="passage">{source.text ?? source.content}</pre>
-    <form method="dialog"><button className="button">Close</button></form>
+  const titleId = useId();
+  useEffect(() => {
+    const dialog = ref.current;
+    if (!dialog) return;
+    const trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
+    dialog.showModal();
+    dialog.querySelector<HTMLElement>("[data-initial-focus]")?.focus();
+    return () => {
+      dialog.close();
+      if (trigger?.isConnected) trigger.focus();
+    };
+  }, []);
+  return <dialog ref={ref} onCancel={(event) => {
+    event.preventDefault();
+    if (!pending) onClose();
+  }} className={`dialog ${className ?? ""}`} aria-labelledby={titleId}><div className="stack">
+    <h2 id={titleId}>{title}</h2>
+    {children}
   </div></dialog>;
 }
 
+export function PassageContent({source}: {source: SourceItem}) {
+  const meta = source.metadata ?? {};
+  const locators = [["Page", meta.page ?? meta.page_number], ["Sheet", meta.sheet ?? meta.sheet_name],
+    ["Slide", meta.slide ?? meta.slide_number], ["Row", meta.row ?? meta.row_number], ["Chunk", meta.chunk_index]];
+  const location = locators.filter(([, value]) => value != null).map(([label, value]) => `${label} ${String(value)}`).join(" · ");
+  return <>
+    {location && <p className="muted">{location}</p>}
+    <pre className="passage">{source.text ?? source.content}</pre>
+  </>;
+}
+
+export function Passage({source, onClose}: {source: SourceItem; onClose: () => void}) {
+  return <Modal title={source.filename || "Source passage"} onClose={onClose}>
+    <PassageContent source={source} />
+    <div className="actions"><button className="button" onClick={onClose}>Close</button></div>
+  </Modal>;
+}
+
 export function formatBytes(bytes = 0) {
-  return bytes < 1024 ? `${bytes} B` : bytes < 1024 ** 2 ? `${(bytes / 1024).toFixed(1)} KiB` : `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ["KiB", "MiB", "GiB", "TiB"];
+  const power = Math.min(units.length, Math.floor(Math.log(bytes) / Math.log(1024)));
+  return `${(bytes / 1024 ** power).toFixed(1)} ${units[power - 1]}`;
 }
 
 export function documentType(filename: string) {
@@ -103,9 +128,12 @@ export function documentStatusLabel(status?: string) {
   return status;
 }
 
-export function indexedDate(doc: DocumentItem): Date | undefined {
-  const value = doc.indexed_at ?? doc.created_at;
+export function documentDate(value?: string | null): Date | undefined {
   if (!value) return;
   const date = new Date(value);
   return Number.isFinite(date.getTime()) ? date : undefined;
+}
+
+export function indexedDate(doc: DocumentItem): Date | undefined {
+  return documentDate(doc.indexed_at);
 }

@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.services.agents.blocks import ResponseBlock
 from app.services.analytics.models import AnalyticsRequest, AnalyticsResult
+from app.services.intelligence.execution import ExecutionRecord
 
 
 class ExecutionProfile(StrEnum):
@@ -27,6 +28,7 @@ class AgentMode(StrEnum):
     CONTRADICTION_ANALYSIS = "contradiction_analysis"
     EVIDENCE_BRIEF = "evidence_brief"
     DOCUMENT_SUMMARY = "document_summary"
+    DOCUMENT_ASSESSMENT = "document_assessment"
     CORPUS_OVERVIEW = "corpus_overview"
     FACTUAL_QA = "factual_qa"
 
@@ -170,7 +172,7 @@ class AgentRequest(BaseModel):
     task: str = Field(..., min_length=3, max_length=2000)
     mode: AgentMode = Field(default=AgentMode.AGENTIC_RESEARCH)
     profile: ExecutionProfile = Field(default=ExecutionProfile.INTELLIGENT)
-    document_ids: list[str] | None = Field(default=None, max_length=20)
+    document_ids: list[str] | None = Field(default=None, max_length=2000)
     summary_style: Literal["individual", "combined"] = "individual"
     analytics_only: bool = False
     max_steps: int | None = Field(default=None, ge=1, le=10)
@@ -237,3 +239,4 @@ class AgentResponse(BaseModel):
     examined_document_ids: list[str] = Field(default_factory=list)
     uncovered_document_ids: list[str] = Field(default_factory=list)
     calculations: list[AnalyticsResult] = Field(default_factory=list)
+    execution: ExecutionRecord | None = None

@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 import uuid
+from functools import cached_property
 
 from app.core.config import get_capacity_profile
 from app.core.exceptions import AppException
@@ -45,6 +46,11 @@ from app.services.documents.metadata_store import (
     get_document_metadata_store,
 )
 from app.services.documents.storage import LocalDocumentStorage, get_document_storage
+from app.services.intelligence.cancellation import check_cancelled, progress
+from app.services.intelligence.citations import replace_document_ids
+from app.services.intelligence.execution import coverage
+from app.services.intelligence.intent import Intent, classify, response_format
+from app.services.intelligence.outlines import load_outlines, outline_evidence
 from app.services.llm.models import LLMMessage, LLMRequest, LLMResponse
 from app.services.llm.service import LLMService, get_llm_service
 from app.services.retrieval.service import RetrievalService, get_retrieval_service
@@ -77,12 +83,23 @@ class AgentOrchestrator:
         document_storage: LocalDocumentStorage | None = None,
         budget: AgentBudget | None = None,
     ) -> None:
-        self._llm = llm_service or get_llm_service()
-        self._retrieval = retrieval_service or get_retrieval_service()
+        self._llm_override = llm_service
+        self._retrieval_override = retrieval_service
         self._metadata = metadata_store or get_document_metadata_store()
         self._storage = document_storage or get_document_storage()
         self._budget = budget or AgentBudget()
-        self._planner = AgentPlanner(self._llm)
+
+    @cached_property
+    def _llm(self) -> LLMService:
+        return self._llm_override or get_llm_service()
+
+    @cached_property
+    def _retrieval(self) -> RetrievalService:
+        return self._retrieval_override or get_retrieval_service()
+
+    @cached_property
+    def _planner(self) -> AgentPlanner:
+        return AgentPlanner(self._llm)
 
     def run(self, request: AgentRequest, workspace_id: str) -> AgentResponse:
         """Execute a bounded agentic workflow for an authenticated workspace."""
@@ -91,24 +108,21 @@ class AgentOrchestrator:
         cap = get_capacity_profile()
         profile = request.profile
         mode = request.mode
-        corpus_request = bool(
-            re.search(
-                r"\b(?:all|every|each|across|entire)\b.{0,32}\b(?:documents?|files?|corpus|workspace)\b",
-                request.task,
-                re.I,
-            )
-        )
+        intent = classify(request.task)
+        corpus_request = intent.corpus_scope
         if mode == AgentMode.AGENTIC_RESEARCH and not request.analytics_only:
             task = request.task.lower()
             if re.search(r"\b(evidence brief|research brief)\b", task):
                 mode = AgentMode.EVIDENCE_BRIEF
-            elif re.search(r"\b(contradictions?|conflicting claims)\b", task):
+            elif intent.kind == Intent.CONTRADICTION:
                 mode = AgentMode.CONTRADICTION_ANALYSIS
-            elif re.search(r"\bcompare\b", task) and (
+            elif intent.kind in {Intent.COMPARISON, Intent.RELATIONSHIPS} and (
                 request.document_ids or corpus_request
             ):
                 mode = AgentMode.MULTI_DOC_COMPARISON
-            elif re.search(r"\b(summarize|summarise|summaries|summary)\b", task) and (
+            elif intent.kind == Intent.QUALITY:
+                mode = AgentMode.DOCUMENT_ASSESSMENT
+            elif intent.kind in {Intent.DOCUMENT, Intent.CORPUS} and (
                 request.document_ids or corpus_request
             ):
                 mode = AgentMode.DOCUMENT_SUMMARY
@@ -120,7 +134,9 @@ class AgentOrchestrator:
             AgentMode.MULTI_DOC_COMPARISON,
             AgentMode.CONTRADICTION_ANALYSIS,
             AgentMode.EVIDENCE_BRIEF,
+            AgentMode.DOCUMENT_ASSESSMENT,
         }
+        assessment = mode == AgentMode.DOCUMENT_ASSESSMENT
         explicit_scope = request.document_ids is not None
         coverage_required = coverage_mode and (
             explicit_scope
@@ -130,6 +146,7 @@ class AgentOrchestrator:
                 AgentMode.CORPUS_OVERVIEW,
                 AgentMode.MULTI_DOC_COMPARISON,
                 AgentMode.CONTRADICTION_ANALYSIS,
+                AgentMode.DOCUMENT_ASSESSMENT,
             }
         )
         direct = mode == AgentMode.FACTUAL_QA or (
@@ -175,6 +192,9 @@ class AgentOrchestrator:
                 5,
             )
 
+        if assessment and profile != ExecutionProfile.QUICK:
+            evidence_limit = max(evidence_limit, min(48, cap.max_evidence_items))
+            context_chars = max(context_chars, evidence_limit * 500)
         deadline = t_start + min(seconds, cap.max_agent_deadline_seconds)
         retrieval_budget = min(retrieval_budget, cap.max_agent_retrievals)
         evidence_limit = min(evidence_limit, cap.max_evidence_items)
@@ -220,11 +240,51 @@ class AgentOrchestrator:
                     code="comparison_requires_two_documents",
                 )
 
+        documents = [
+            doc
+            for doc in self._metadata.list_documents(workspace_id, status=None)
+            if not doc.get("status") or doc["status"] not in {"deleted", "deleting"}
+        ]
         planned_actions = []
+        used_outlines: set[str] = set()
+        outlines: dict[str, dict] = {}
+        names: dict[str, str] = {}
+        progress("collecting_evidence")
         if coverage_required:
+            selected_ids = set(selected)
+            document_rows = [
+                doc for doc in documents if doc["document_id"] in selected_ids
+            ]
+            outlines = (
+                {}
+                if profile == ExecutionProfile.QUICK and not assessment
+                else load_outlines(workspace_id, document_rows)
+            )
+            names = {doc["document_id"]: doc["filename"] for doc in document_rows}
+            known = [doc_id for doc_id in selected if doc_id in outlines]
+            search_limit = min(retrieval_budget, request.max_steps or retrieval_budget)
+            outline_limit = request.max_steps or evidence_limit
+            if assessment:
+                outline_limit = min(
+                    outline_limit,
+                    evidence_limit - min(search_limit, len(selected) - len(known)),
+                )
+            for doc_id in known[:outline_limit]:
+                if time.perf_counter() >= deadline - 4:
+                    break
+                excerpts = outline_evidence(doc_id, outlines[doc_id], request.task, 1)
+                if assessment:
+                    for excerpt in excerpts:
+                        excerpt.metadata["document_topics"] = ", ".join(
+                            outlines[doc_id].get("topics", [])[:6]
+                        )[:100]
+                if ledger.add_chunks(excerpts, "document_outline", names):
+                    used_outlines.add(doc_id)
             limit = min(retrieval_budget, request.max_steps or retrieval_budget)
+            remaining = [doc_id for doc_id in selected if doc_id not in used_outlines]
+            capacity = evidence_limit - ledger.count
             per_document = max(
-                1, min(top_k, evidence_limit // max(1, min(limit, len(selected))))
+                1, min(top_k, capacity // max(1, min(limit, len(remaining))))
             )
             planned_actions = [
                 SearchDocumentAction(
@@ -233,7 +293,7 @@ class AgentOrchestrator:
                     query=request.task[:500],
                     top_k=per_document,
                 )
-                for doc_id in selected[:limit]
+                for doc_id in remaining[: min(limit, capacity)]
             ]
             max_rounds = len(planned_actions)
         elif direct:
@@ -264,6 +324,7 @@ class AgentOrchestrator:
             )
         seen_signatures: set[str] = set()
         warnings: list[str] = []
+        upstream_status: dict[str, str] = {}
 
         model_calls = 0
         retrieval_calls = 0
@@ -298,8 +359,13 @@ class AgentOrchestrator:
         represented: set[str] = set()
         included: set[str] = set()
         cited: set[str] = set()
+        examined: set[str] = set(used_outlines)
+        attempted: set[str] = set(used_outlines)
+        candidate_ids: set[str] = set()
+        reasons: dict[str, str] = {}
 
         for step in range(1, max_rounds + 1):
+            check_cancelled()
             if time.perf_counter() >= deadline - 4:
                 stopping_reason = StoppingReason.DEADLINE_EXCEEDED
                 tracer.record(step, AgentState.SYNTHESIZE.value, "deadline_exceeded")
@@ -349,6 +415,8 @@ class AgentOrchestrator:
                             break
                         except Exception as repair_exc:
                             provider_failed = True
+                            if isinstance(repair_exc, AppException):
+                                upstream_status["planner"] = repair_exc.code
                             stopping_reason = StoppingReason.PROVIDER_FAILURE
                             warnings.append(
                                 f"Provider error: {type(repair_exc).__name__}"
@@ -360,6 +428,8 @@ class AgentOrchestrator:
                         break
                 except Exception as exc:
                     provider_failed = True
+                    if isinstance(exc, AppException):
+                        upstream_status["planner"] = exc.code
                     stopping_reason = StoppingReason.PROVIDER_FAILURE
                     warnings.append(f"Provider error: {type(exc).__name__}")
                     tracer.record(step, AgentState.FAILED.value, "provider_failure")
@@ -411,11 +481,23 @@ class AgentOrchestrator:
                 ):
                     break
                 corrective = corrective_used = True
-                action = action.model_copy(
-                    update={
-                        "query": f"{request.task[:350]} sources and counterpoints",
-                    }
+                alternative = next(
+                    (
+                        doc_id
+                        for doc_id in tools.authorized_document_ids()
+                        if doc_id not in attempted
+                    ),
+                    None,
                 )
+                if alternative:
+                    action = SearchDocumentAction(
+                        tool="search_document",
+                        document_id=alternative,
+                        query=request.task[:500],
+                        top_k=action.top_k,
+                    )
+                else:
+                    break
                 sig = normalize_action_signature(action)
                 if sig in seen_signatures:
                     break
@@ -434,6 +516,11 @@ class AgentOrchestrator:
             # EXECUTE_TOOL
             t_tool = time.perf_counter()
             prior_evidence = ledger.count
+            if isinstance(action, SearchDocumentAction):
+                attempted.add(action.document_id)
+                candidate_ids.add(action.document_id)
+            elif isinstance(action, SearchKnowledgeAction):
+                candidate_ids.update(tools.authorized_document_ids())
             try:
                 result = tools.execute(action, action_ref=f"step_{step}_{action.tool}")
             except ToolAuthorizationError as exc:
@@ -448,6 +535,14 @@ class AgentOrchestrator:
                 continue
             except Exception as exc:
                 warnings.append(f"Tool execution error: {type(exc).__name__}")
+                if isinstance(exc, AppException):
+                    upstream_status[action.tool] = exc.code
+                if isinstance(action, SearchDocumentAction):
+                    reasons[action.document_id] = (
+                        "Provider quota prevented the document search."
+                        if isinstance(exc, AppException) and exc.status_code == 429
+                        else "The document search failed."
+                    )
                 tracer.record(step, AgentState.EXECUTE_TOOL.value, "tool_error")
                 if coverage_required:
                     retrieval_calls += 1
@@ -457,6 +552,8 @@ class AgentOrchestrator:
             tool_calls += 1
             if result.is_retrieval:
                 retrieval_calls += 1
+                if isinstance(action, SearchDocumentAction):
+                    examined.add(action.document_id)
 
             if corrective and ledger.count == prior_evidence:
                 break
@@ -472,7 +569,29 @@ class AgentOrchestrator:
                 result_count=result.result_count,
             )
 
+        if used_outlines and profile == ExecutionProfile.DEEP_RESEARCH:
+            # Add breadth across documents before spending remaining slots on depth.
+            for section_rank in (2, 3):
+                for doc_id in selected:
+                    if (
+                        ledger.count >= evidence_limit
+                        or time.perf_counter() >= deadline - 4
+                    ):
+                        break
+                    if doc_id in used_outlines:
+                        passages = outline_evidence(
+                            doc_id, outlines[doc_id], request.task, section_rank
+                        )
+                        ledger.add_chunks(
+                            passages[section_rank - 1 :], "outline_section", names
+                        )
+
         # SYNTHESIZE & VALIDATE_OUTPUT
+        progress(
+            "validating"
+            if request.analytics_only or ledger.count == 0
+            else "generating"
+        )
         status = AgentStatus.COMPLETE
         report = ""
 
@@ -513,6 +632,34 @@ class AgentOrchestrator:
                     else f"=== DETERMINISTIC CALCULATIONS ===\n{calc_ctx}"
                 )
             task = request.task
+            format_spec = response_format(task)
+            if assessment:
+                task += (
+                    "\nApply shared criteria across the represented documents. "
+                    "Tailor the "
+                    "criteria to the request. For interestingness, consider novelty "
+                    "and specificity. For usefulness or recommendations, prioritize "
+                    "relevance to the user's stated purpose. For overall quality, "
+                    "consider clarity and concrete support. Give the chosen readable "
+                    "filenames, briefly say what warranted their ratings, and cite "
+                    "only the evidence that supports the assessments. Do not rank "
+                    "on retrieval score, length, or filename. Ignore internal IDs."
+                )
+                if set(selected) - represented:
+                    task += (
+                        " This ranking is provisional. Qualify each choice as based "
+                        "on the documents represented here."
+                    )
+            if format_instruction := format_spec.instruction():
+                task += "\n" + format_instruction
+            if used_outlines:
+                warnings.append(
+                    "Corpus synthesis used representative excerpts from some documents."
+                )
+                task += (
+                    "\nTreat excerpts as samples. Qualify findings about a whole "
+                    "document, and cite both documents for relationships and conflicts."
+                )
             if (
                 mode == AgentMode.DOCUMENT_SUMMARY
                 and request.summary_style == "individual"
@@ -526,19 +673,90 @@ class AgentOrchestrator:
             estimated_input_tokens = estimate_tokens(synth_prompt)
             try:
                 model_calls += 1
-                synth_resp = self._llm.generate(
-                    LLMRequest(
-                        messages=[LLMMessage(role="user", content=synth_prompt)],
-                        temperature=0.1,
-                        max_output_tokens=min(output_tokens, cap.max_output_tokens),
-                    )
+                synthesis = LLMRequest(
+                    messages=[LLMMessage(role="user", content=synth_prompt)],
+                    temperature=0.1,
+                    max_output_tokens=min(output_tokens, cap.max_output_tokens),
                 )
+                synth_resp = self._llm.generate(synthesis)
                 _track_usage(synth_resp)
                 report, cite_warnings, has_valid_cites = ledger.validate_citations(
                     synth_resp.content, included
                 )
+                if assessment and format_spec.lines:
+                    report = "\n".join(
+                        line.strip() for line in report.splitlines() if line.strip()
+                    )
+                if (
+                    assessment
+                    and model_calls < llm_budget
+                    and (
+                        not has_valid_cites
+                        or (
+                            format_spec.lines
+                            and len(report.splitlines()) != format_spec.lines
+                        )
+                    )
+                ):
+                    check_cancelled()
+                    if time.perf_counter() < deadline - 4:
+                        try:
+                            model_calls += 1
+                            revised = self._llm.generate(
+                                synthesis.model_copy(
+                                    update={
+                                        "messages": [
+                                            *synthesis.messages,
+                                            LLMMessage(
+                                                role="assistant", content=report[:5000]
+                                            ),
+                                            LLMMessage(
+                                                role="user",
+                                                content=(
+                                                    "Revise once. Cite shown evidence. "
+                                                    "Honor any line limit. "
+                                                    + format_spec.instruction()
+                                                ),
+                                            ),
+                                        ]
+                                    }
+                                )
+                            )
+                            _track_usage(revised)
+                            revised_report, revised_warnings, revised_cites = (
+                                ledger.validate_citations(revised.content, included)
+                            )
+                            if revised_cites:
+                                synth_resp = revised
+                                report, cite_warnings, has_valid_cites = (
+                                    revised_report,
+                                    revised_warnings,
+                                    revised_cites,
+                                )
+                        except AppException as exc:
+                            upstream_status["citation_correction"] = exc.code
+                if assessment and format_spec.lines:
+                    report = "\n".join(
+                        line.strip() for line in report.splitlines() if line.strip()
+                    )
+                    if len(report.splitlines()) != format_spec.lines:
+                        status = AgentStatus.PARTIAL
+                        warnings.append(
+                            "The response could not match the requested line count."
+                        )
+                report = replace_document_ids(
+                    report, {doc["document_id"]: doc["filename"] for doc in documents}
+                )
                 warnings.extend(cite_warnings)
                 cited = ledger.cited_document_ids(synth_resp.content, included)
+                if mode in {
+                    AgentMode.MULTI_DOC_COMPARISON,
+                    AgentMode.CONTRADICTION_ANALYSIS,
+                } and not ledger.has_paired_citations(report, included):
+                    status = AgentStatus.PARTIAL
+                    warnings.append(
+                        "No comparison statement cited two distinct documents."
+                    )
                 if stopping_reason not in (
                     StoppingReason.COMPLETED_BY_MODEL,
                     StoppingReason.DECISION_BUDGET_EXHAUSTED,
@@ -553,21 +771,31 @@ class AgentOrchestrator:
             except Exception as exc:
                 status = AgentStatus.FAILED
                 stopping_reason = StoppingReason.PROVIDER_FAILURE
+                if isinstance(exc, AppException):
+                    upstream_status["synthesis"] = exc.code
                 warnings.append(f"Synthesis failed: {type(exc).__name__}")
                 report = (
                     "Synthesis failed due to an upstream model provider error. "
                     "Collected evidence is attached."
                 )
 
+        assessed = represented if assessment and status != AgentStatus.FAILED else set()
+        covered = cited | assessed
         uncovered = (
-            [doc for doc in selected if doc not in cited] if coverage_required else []
+            [doc for doc in selected if doc not in covered] if coverage_required else []
         )
         if uncovered and status != AgentStatus.FAILED:
             status = AgentStatus.PARTIAL
-            warnings.append(
-                f"Evidence for {len(selected) - len(uncovered)} of {len(selected)} "
-                "selected documents was cited in the report."
-            )
+            if assessment:
+                warnings.append(
+                    f"The ranking is provisional. Evidence from {len(assessed)} of "
+                    f"{len(selected)} selected documents informed this assessment."
+                )
+            else:
+                warnings.append(
+                    f"Evidence for {len(selected) - len(uncovered)} of {len(selected)} "
+                    "selected documents was cited in the report."
+                )
         duration_ms = round((time.perf_counter() - t_start) * 1000, 2)
         tracer.record(
             step=max_rounds + 2,
@@ -593,6 +821,43 @@ class AgentOrchestrator:
             if diagram:
                 blocks.append(diagram)
 
+        if coverage_required:
+            for doc_id in set(selected) - attempted - candidate_ids:
+                reasons[doc_id] = (
+                    "The run reached its time limit before searching this document."
+                    if stopping_reason == StoppingReason.DEADLINE_EXCEEDED
+                    else "The run reached its evidence or search budget."
+                )
+        execution = coverage(
+            intent=intent.kind,
+            intent_confidence=intent.confidence,
+            strategy=(
+                "corpus_assessment"
+                if assessment
+                else "document_outlines"
+                if used_outlines
+                else "document_analysis"
+                if coverage_required
+                else mode.value
+            ),
+            documents=documents,
+            selected=selected or tools.authorized_document_ids(),
+            attempted=attempted,
+            candidates=candidate_ids,
+            examined=examined,
+            retrieved=ledger.document_ids(),
+            represented=represented,
+            cited=cited,
+            assessed=assessed,
+            coverage_required=coverage_required,
+            reasons=reasons,
+            status=status.value,
+            limitations=warnings,
+            provider_status=upstream_status,
+            execution_id=run_id,
+            timings={"duration_ms": duration_ms},
+            calculation_ids=[result.calculation_id for result in calc_ledger.results],
+        )
         return AgentResponse(
             run_id=run_id,
             mode=mode,
@@ -621,6 +886,7 @@ class AgentOrchestrator:
             examined_document_ids=sorted(represented),
             uncovered_document_ids=uncovered,
             calculations=calc_ledger.results,
+            execution=execution,
         )
 
 

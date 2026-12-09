@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from app.core.async_executor import ExecutorOverloadedError, run_blocking
 from app.core.config import get_capacity_profile, get_settings
 from app.core.workspace import get_workspace_id
+from app.core.workspace_registry import get_workspace_registry
 from app.services.agents import (
     AgentOrchestrator,
     AgentRequest,
@@ -29,7 +30,7 @@ async def run_agent(
     """Execute a bounded, workspace-scoped agentic knowledge workflow."""
     timeout = 85.0 if payload.profile == ExecutionProfile.DEEP_RESEARCH else 50.0
     try:
-        return await run_blocking(
+        result = await run_blocking(
             orchestrator.run,
             payload,
             workspace_id,
@@ -43,3 +44,11 @@ async def run_agent(
             status_code=504,
             detail="Agent execution exceeded request deadline.",
         ) from exc
+    if result.execution:
+        get_workspace_registry().save_history(
+            workspace_id,
+            result.execution.execution_id,
+            "agent_execution",
+            result.execution.model_dump(mode="json"),
+        )
+    return result

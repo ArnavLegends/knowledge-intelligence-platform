@@ -62,6 +62,9 @@ def configured_collection_name(settings: Settings) -> str:
         else settings.vector_store_collection
     )
     schema = "v2"
+    if settings.embedding_provider.strip().lower() == "local_onnx":
+        revision = sha256(settings.embedding_cache_revision.encode()).hexdigest()[:8]
+        schema = f"local_bge_{revision}"
     identity = ":".join(
         (
             base,

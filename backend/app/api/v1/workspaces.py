@@ -64,6 +64,10 @@ class WorkspaceItem(BaseModel):
     is_active: bool
 
 
+class WorkspaceRenameRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=128, pattern=r"\S")
+
+
 class WorkspaceRevokeResponse(BaseModel):
     """Response returned upon workspace revocation."""
 
@@ -86,7 +90,7 @@ def _grant_browser(
         max_age=BROWSER_SESSION_TTL,
         httponly=True,
         samesite="strict",
-        secure=settings.deployment_profile != "local",
+        secure=settings.deployment_profile == "cloud",
         path="/api/v1",
     )
 
@@ -150,6 +154,22 @@ def disconnect_browser(
     registry: Annotated[WorkspaceRegistry, Depends(get_workspace_registry)],
 ) -> None:
     registry.disconnect_browser(workspace_id, request.cookies.get(BROWSER_COOKIE))
+
+
+@router.patch("/session", response_model=WorkspaceItem)
+def rename_workspace(
+    payload: WorkspaceRenameRequest,
+    request: Request,
+    workspace_id: Annotated[str, Depends(get_workspace_id)],
+    registry: Annotated[WorkspaceRegistry, Depends(get_workspace_registry)],
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> dict:
+    if not settings.workspace_auth_enforce:
+        _require_workspace_credential(request, registry, workspace_id)
+    current = registry.rename_workspace(workspace_id, payload.name.strip())
+    if current is None:
+        raise AppException("This workspace is unavailable.", status_code=404)
+    return current
 
 
 @router.post("/recovery")
@@ -239,7 +259,7 @@ def provision_local_workspace(
     registry: Annotated[WorkspaceRegistry, Depends(get_workspace_registry)],
 ) -> WorkspaceProvisionResponse:
     """One-click workspace provisioning for explicitly enabled loopback local dev."""
-    if settings.deployment_profile != "local" or not settings.allow_local_provisioning:
+    if settings.deployment_profile == "cloud" or not settings.allow_local_provisioning:
         raise HTTPException(
             status_code=403,
             detail="Local workspace provisioning is disabled.",

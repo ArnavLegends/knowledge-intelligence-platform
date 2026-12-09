@@ -119,6 +119,38 @@ def test_storage_atomic_write_and_path_safety(tmp_path):
         storage.save_file(ws_id, doc_id, "../../../etc/passwd", content)
 
 
+def test_rebuild_derived_index_reuses_published_passages(persistence_env, monkeypatch):
+    from app.services.documents.service import DocumentIngestionService
+    from app.services.intelligence.outlines import delete_outline
+    from app.services.intelligence.passages import search_passages
+
+    env = persistence_env
+    indexer = env["indexing_service"]
+    workspace = "workspace_derived"
+    raw = b"Inventory policy KIP-832 applies after publication."
+    document = DocumentIngestionService().ingest("policy.txt", raw, "text/plain")
+    indexer.index_document(document, workspace, raw_content=raw)
+    active = env["meta_store"].get_document(document.id, workspace)
+    assert active["indexed_at"]
+    delete_outline(workspace, document.id, db_path=env["db_file"])
+
+    def never_embed(_):
+        pytest.fail("Rebuilding derived metadata must use existing indexed passages.")
+
+    monkeypatch.setattr(indexer._embedding_service, "embed_chunks", never_embed)
+    assert indexer.rebuild_derived_document(document.id, workspace) == 1
+    assert env["meta_store"].get_document(document.id, workspace) == active
+    matches = search_passages(
+        workspace, [active], ["KIP-832"], 2, db_path=env["db_file"]
+    )
+    assert len(matches) == 1
+    indexer.delete_document(document.id, workspace)
+    assert (
+        search_passages(workspace, [active], ["KIP-832"], 2, db_path=env["db_file"])
+        == []
+    )
+
+
 def test_metadata_store_record_and_versioning(tmp_path):
     """DocumentMetadataStore tracks documents, active versions, and history."""
     db_file = str(tmp_path / "meta.db")

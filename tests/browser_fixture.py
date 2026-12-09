@@ -6,6 +6,8 @@ The model substitutes deterministic responses for integration testing only.
 import re
 import sys
 import threading
+from contextlib import asynccontextmanager
+from unittest.mock import patch
 
 from tests.conftest import DeterministicEmbeddingProvider
 from uvicorn import Config, Server
@@ -15,6 +17,7 @@ from app.main import app
 from app.services.agents.orchestrator import AgentOrchestrator, get_agent_orchestrator
 from app.services.chunking.chunkers.fixed_size import FixedSizeChunker
 from app.services.chunking.service import ChunkingService
+from app.services.documents.jobs import IngestionJobs, get_ingestion_jobs
 from app.services.documents.metadata_store import get_document_metadata_store
 from app.services.documents.storage import get_document_storage
 from app.services.embeddings.manager import EmbeddingManager
@@ -95,6 +98,17 @@ def configure_browser_fixture(path: str) -> None:
     app.dependency_overrides[get_indexing_service] = lambda: indexing
     app.dependency_overrides[get_rag_service] = lambda: rag
     app.dependency_overrides[get_agent_orchestrator] = lambda: agent
+    jobs = IngestionJobs(settings, metadata, storage, indexer_factory=lambda: indexing)
+    app.dependency_overrides[get_ingestion_jobs] = lambda: jobs
+    original_lifespan = app.router.lifespan_context
+
+    @asynccontextmanager
+    async def fixture_lifespan(application):
+        with patch("app.main.get_ingestion_jobs", return_value=jobs):
+            async with original_lifespan(application):
+                yield
+
+    app.router.lifespan_context = fixture_lifespan
 
 
 def create_app():

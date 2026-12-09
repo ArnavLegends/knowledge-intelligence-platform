@@ -54,6 +54,240 @@ test.beforeAll(async () => {
 
 test.afterAll(async () => { await stop(); });
 
+test("navigation survives reload and follows browser history", async ({page}) => {
+  await page.goto("/");
+  await navigate(page, "Settings & System");
+  await expect(page.getByRole("heading", {name: "Settings & System"})).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", {name: "Settings & System"})).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("heading", {name: "Welcome to KIP"})).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", {name: "Settings & System"})).toBeVisible();
+});
+
+test("document selection survives paging and filtering, with recoverable partial deletion", async ({page}) => {
+  await page.goto("/");
+  await page.getByLabel("Workspace name").fill("Document Maintenance Lab");
+  await page.getByRole("button", {name: "Create workspace"}).click();
+  await expect(page.getByRole("heading", {name: "Workspace overview"})).toBeVisible();
+  const sessions = await page.request.get("/api/v1/workspaces/session");
+  const [{workspace_id}] = await sessions.json();
+  const headers = {"X-KIP-Workspace-ID": workspace_id};
+  const documents: {document_id: string; filename: string}[] = [];
+  for (let index = 1; index <= 26; index += 1) {
+    const filename = `maintenance-${String(index).padStart(2, "0")}.txt`;
+    const response = await page.request.post("/api/v1/documents", {
+      headers,
+      multipart: {file: {name: filename, mimeType: "text/plain", buffer: Buffer.from(`The maintenance group validated synthetic sensor ${index}.`)}},
+    });
+    expect(response.ok()).toBe(true);
+    const {id} = await response.json();
+    expect(id).toEqual(expect.any(String));
+    documents.push({document_id: id, filename});
+  }
+  await navigate(page, "Document Library");
+  const first = documents.at(-1)!;
+  const firstDelete = page.getByRole("button", {name: `Delete ${first.filename}`, exact: true});
+  await firstDelete.click();
+  const dialog = page.getByRole("dialog", {name: `Delete ${first.filename}?`});
+  await expect(dialog).toBeInViewport();
+  await expect(dialog.getByRole("button", {name: "Cancel"})).toBeFocused();
+  const screenshotDir = process.env.KIP_SCREENSHOT_DIR;
+  if (screenshotDir) await page.screenshot({path: join(screenshotDir, "library-delete-dialog.png"), animations: "disabled"});
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(firstDelete).toBeFocused();
+  expect((await page.request.get(`/api/v1/documents/${first.document_id}/preview`, {headers})).ok()).toBe(true);
+
+  await page.getByRole("button", {name: "Select current page"}).click();
+  await expect(page.getByRole("status").filter({hasText: "25 selected"})).toBeVisible();
+  await page.getByRole("button", {name: "Next", exact: true}).click();
+  await expect(page.getByText("Page 2", {exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Select all matching documents"}).click();
+  await expect(page.getByRole("status").filter({hasText: "26 selected"})).toBeVisible();
+  const filter = page.getByRole("textbox", {name: "Search documents"});
+  await filter.fill(first.filename);
+  await expect(page.getByRole("row").filter({hasText: documents[0].filename})).toHaveCount(0);
+  await expect(page.getByRole("status").filter({hasText: "26 selected"})).toBeVisible();
+  await page.getByRole("button", {name: "Clear selection"}).click();
+  await expect(page.getByRole("status").filter({hasText: "0 selected"})).toBeVisible();
+  await page.getByRole("button", {name: "Select all matching documents"}).click();
+  await expect(page.getByRole("status").filter({hasText: "1 selected"})).toBeVisible();
+  await filter.clear();
+  await expect(page.getByRole("button", {name: "Next", exact: true})).toBeVisible();
+  await page.getByRole("button", {name: "Next", exact: true}).click();
+  const last = documents[0];
+  await page.getByRole("checkbox", {name: `Select ${last.filename}`, exact: true}).check();
+  await page.getByRole("button", {name: "Delete selected (2)"}).click();
+  const bulkDialog = page.getByRole("dialog", {name: "Delete 2 documents?"});
+  let release = () => {};
+  const waitOnTest = new Promise<void>((resolve) => {release = resolve;});
+  let rejectOnce = true;
+  await page.route(`**/api/v1/documents/${last.document_id}`, async (route) => {
+    if (route.request().method() !== "DELETE" || !rejectOnce) return route.continue();
+    rejectOnce = false;
+    await waitOnTest;
+    await route.fulfill({status: 409, json: {detail: "The document is busy."}});
+  });
+  try {
+    await bulkDialog.getByRole("button", {name: "Delete 2 documents"}).click();
+    await expect(bulkDialog.getByRole("status")).toContainText("Deleting");
+    await expect(bulkDialog.getByRole("button", {name: "Cancel"})).toBeDisabled();
+    await page.keyboard.press("Escape");
+    await expect(bulkDialog).toBeVisible();
+  } finally {release();}
+  await expect(page.getByRole("dialog", {name: `Delete ${last.filename}?`})).toContainText(last.filename);
+  await expect(bulkDialog).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/documents/${first.document_id}/preview`, {headers})).status()).toBe(404);
+  const retryDialog = page.getByRole("dialog", {name: `Delete ${last.filename}?`});
+  await expect(retryDialog.getByRole("alert")).toContainText(last.filename);
+  await retryDialog.getByRole("button", {name: "Retry failed deletion"}).click();
+  await expect(retryDialog).toHaveCount(0);
+  await expect(page.getByRole("status").filter({hasText: "Deleted 1 document."})).toBeVisible();
+  await expect(page.getByText("Page 2", {exact: true})).toHaveCount(0);
+  expect((await page.request.get(`/api/v1/documents/${last.document_id}/preview`, {headers})).status()).toBe(404);
+});
+
+test("workspace menus support keyboard dismissal, workspace switching and disconnect", async ({page}) => {
+  await page.goto("/");
+  await page.getByLabel("Workspace name").fill("Shared Menu Lab");
+  await page.getByRole("button", {name: "Create workspace"}).click();
+  const top = page.getByRole("button", {name: "Shared Menu Lab", exact: true});
+  const sidebar = page.getByRole("button", {name: "Manage current workspace"});
+  await top.focus();
+  await page.keyboard.press("Enter");
+  const menu = page.getByRole("menu", {name: "Workspace actions"});
+  await expect(menu).toBeVisible();
+  await expect(menu.getByRole("menuitem", {name: "Create workspace"})).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await expect(menu.getByRole("menuitem", {name: "Connect workspace"})).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(top).toBeFocused();
+  await sidebar.click();
+  await expect(menu).toBeInViewport();
+  await page.getByRole("heading", {name: "Workspace overview"}).click();
+  await expect(menu).toHaveCount(0);
+
+  await sidebar.click();
+  await menu.getByRole("menuitem", {name: "Create workspace"}).click();
+  const create = page.getByRole("dialog", {name: "Create workspace"});
+  await create.getByLabel("Workspace name").fill("Second Menu Lab");
+  await create.getByRole("button", {name: "Create workspace"}).click();
+  await expect(create).toHaveCount(0);
+  await page.getByRole("button", {name: "Second Menu Lab", exact: true}).click();
+  await menu.getByRole("menuitem", {name: "Shared Menu Lab", exact: true}).click();
+  await expect(top).toBeVisible();
+  await top.click();
+  const screenshotDir = process.env.KIP_SCREENSHOT_DIR;
+  if (screenshotDir) await page.screenshot({path: join(screenshotDir, "workspace-menu.png"), animations: "disabled"});
+  const saved = page.waitForEvent("download");
+  await menu.getByRole("menuitem", {name: "Export recovery JSON"}).click();
+  const recovery = readFileSync(await (await saved).path(), "utf8");
+  if (!(await menu.isVisible())) await top.click();
+  await menu.getByRole("menuitem", {name: "Disconnect"}).click();
+  await expect(page.getByRole("heading", {name: "Welcome to KIP"})).toBeVisible();
+  await page.getByLabel("Import recovery JSON", {exact: true}).setInputFiles({name: "recovery.json", mimeType: "application/json", buffer: Buffer.from(recovery)});
+  await expect(top).toBeVisible();
+  await page.setViewportSize({width: 390, height: 844});
+  await top.click();
+  await expect(menu.getByRole("menuitem", {name: "Workspace settings"})).toBeInViewport();
+  await menu.getByRole("menuitem", {name: "Workspace settings"}).click();
+  await expect(page.getByRole("heading", {name: "Settings & System"})).toBeVisible();
+});
+
+test("system status reports observable API availability", async ({page}) => {
+  let status = 503;
+  let response = {status: "unavailable"};
+  await page.route("**/health", (route) => route.fulfill({status, json: response}));
+  await page.goto("/");
+  await navigate(page, "Settings & System");
+  await expect(page.getByRole("status").filter({hasText: "API unavailable"})).toBeVisible();
+  status = 200;
+  response = {status: "degraded"};
+  await page.getByRole("button", {name: "Check API status"}).click();
+  await expect(page.getByRole("status").filter({hasText: "API degraded"})).toBeVisible();
+  response = {status: "healthy"};
+  await page.getByRole("button", {name: "Check API status"}).click();
+  await expect(page.getByRole("status").filter({hasText: "API available"})).toBeVisible();
+  await expect(page.getByText("Configured language model")).toBeVisible();
+});
+
+test("searches saved messages beyond the first 50 conversations", async ({page}) => {
+  await page.goto("/");
+  await page.getByLabel("Workspace name").fill("History Search Lab");
+  await page.getByRole("button", {name: "Create workspace"}).click();
+  await expect(page.getByRole("heading", {name: "Workspace overview"})).toBeVisible();
+  const session = await page.request.get("/api/v1/workspaces/session");
+  const [workspace] = await session.json();
+  const headers = {"X-KIP-Workspace-ID": workspace.workspace_id};
+  const oldThread = await page.request.post("/api/v1/conversations", {headers, data: {title: "Quarterly archive"}});
+  expect(oldThread.status()).toBe(201);
+  const {conversation_id: threadId} = await oldThread.json();
+  const oldTurn = await page.request.post(`/api/v1/conversations/${threadId}/turns`, {headers, data: {message: "Hello"}});
+  expect(oldTurn.ok()).toBe(true);
+  const answer: string = (await oldTurn.json()).turns[0].answer;
+  for (let index = 1; index <= 51; index += 1) {
+    const thread = await page.request.post("/api/v1/conversations", {headers, data: {title: `Recent discussion ${index}`}});
+    expect(thread.status()).toBe(201);
+  }
+  const archive = await page.request.put("/api/v1/workspaces/history/chat/legacy-chat", {
+    headers, data: {turns: [{question: "Legacy workspace note", result: {answer: "The preserved archive entry.", sources: []}}]},
+  });
+  expect(archive.status()).toBe(204);
+  const legacy = await page.request.get("/api/v1/conversations", {headers});
+  expect((await legacy.json()).conversations).toHaveLength(50);
+
+  await navigate(page, "Knowledge Chat");
+  await expect(page.getByRole("button", {name: "Recent discussion 51", exact: true})).toBeVisible();
+  await expect(page.getByRole("button", {name: "Quarterly archive", exact: true})).toHaveCount(0);
+  const search = page.getByRole("searchbox", {name: "Search conversations"});
+  await search.fill("QUARTERLY");
+  await expect(page.getByRole("button", {name: "Quarterly archive", exact: true})).toBeVisible();
+  const answerPhrase = answer.slice(7);
+  const matches = page.waitForResponse((response) => {
+    const request = response.request();
+    return new URL(response.url()).pathname.endsWith("/conversations/summaries") &&
+      request.method() === "POST" && request.postDataJSON().search === answerPhrase;
+  });
+  await search.fill(answerPhrase);
+  const matchResponse = await matches;
+  expect(new URL(matchResponse.url()).searchParams.has("search")).toBe(false);
+  expect(await matchResponse.json()).toEqual({
+    conversations: [{conversation_id: threadId, title: "Quarterly archive", updated_at: expect.any(String)}],
+    next_offset: null,
+  });
+  await page.getByRole("button", {name: "Quarterly archive", exact: true}).click();
+  await expect(page.getByText(answer, {exact: true})).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(threadId));
+
+  await page.getByLabel("Ask a follow-up").fill("A draft for the old conversation");
+  await page.reload();
+  await expect(page.getByText(answer, {exact: true})).toBeVisible();
+  await expect(page.getByLabel("Ask a follow-up")).toHaveValue("A draft for the old conversation");
+  const history = page.getByRole("complementary", {name: "Conversation history"});
+  await expect(history.getByRole("button", {name: "Quarterly archive", exact: true})).toHaveCount(0);
+  await history.getByRole("button", {name: "Next", exact: true}).click();
+  await history.getByRole("button", {name: "Next", exact: true}).click();
+  await expect(history.getByRole("button", {name: "Quarterly archive", exact: true})).toBeVisible();
+
+  await search.fill("preserved archive entry");
+  await history.getByRole("button", {name: "Legacy workspace note", exact: true}).click();
+  await expect(page.getByText("The preserved archive entry.", {exact: true})).toBeVisible();
+
+  await navigate(page, "Settings & System");
+  await page.getByLabel("Workspace name", {exact: true}).fill("Isolated History Lab");
+  await page.getByRole("button", {name: "Create workspace"}).click();
+  await expect(page.getByRole("button", {name: "Isolated History Lab", exact: true})).toBeVisible();
+  const sessions = await page.request.get("/api/v1/workspaces/session");
+  const isolated = (await sessions.json()).find((item: {name: string}) => item.name === "Isolated History Lab");
+  const isolatedHeaders = {"X-KIP-Workspace-ID": isolated.workspace_id};
+  const isolatedSearch = await page.request.post("/api/v1/conversations/summaries", {headers: isolatedHeaders, data: {search: answerPhrase}});
+  expect(await isolatedSearch.json()).toEqual({conversations: [], next_offset: null});
+  expect((await page.request.get(`/api/v1/conversations/${threadId}`, {headers: isolatedHeaders})).status()).toBe(404);
+});
+
 test("workspace persistence, evidence and numerical analytics through the production app", async ({page, context}) => {
   page.on("pageerror", (error) => console.error(`Browser error: ${error.message}`));
   await page.goto("/");
@@ -73,10 +307,23 @@ test("workspace persistence, evidence and numerical analytics through the produc
     buffer: Buffer.from(`${name} places ${index + 2} independently verified sensors in its trial. The audit identifies ${name} as the lead team.`),
   }));
   const ingestionStart = performance.now();
+  const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/ingestion/batches") && response.request().method() === "POST");
   await page.getByLabel("Choose files").setInputFiles([...fixtures, {name: "quarterly-revenue.csv", mimeType: "text/csv", buffer: Buffer.from("Quarter,Revenue\nQ1,12\nQ2,15\nQ3,18\nQ4,21\n")}]);
+  await navigate(page, "Settings & System");
+  expect((await admitted).status()).toBe(202);
+  await navigate(page, "Document Library");
+  await expect(page.getByRole("region", {name: "Processing queue"})).toBeVisible();
   await expect(page.getByRole("row").filter({hasText: "quarterly-revenue.csv"})).toBeVisible();
   timings.ingestSevenFilesMs = Math.round(performance.now() - ingestionStart);
+  const matchingDocuments = page.waitForResponse((response) => new URL(response.url()).searchParams.get("search") === "beacon");
+  await page.getByRole("textbox", {name: "Search documents"}).fill("beacon");
+  expect((await matchingDocuments).ok()).toBe(true);
+  await expect(page.getByRole("row").filter({hasText: "beacon-brief.txt"})).toBeVisible();
+  await expect(page.getByRole("row").filter({hasText: "atlas-brief.txt"})).toHaveCount(0);
+  await page.getByRole("textbox", {name: "Search documents"}).clear();
   await page.getByRole("button", {name: "Preview atlas-brief.txt"}).click();
+  await expect(page.getByRole("dialog")).toContainText("2 independently verified sensors");
+  await page.reload();
   await expect(page.getByRole("dialog")).toContainText("2 independently verified sensors");
   await page.getByRole("button", {name: "Close", exact: true}).click();
 
@@ -109,23 +356,48 @@ test("workspace persistence, evidence and numerical analytics through the produc
   }
 
   await navigate(page, "Knowledge Chat");
-  await page.getByText("Document scope", {exact: false}).click();
+  await page.locator("details.scope > summary").click();
   await page.getByLabel("atlas-brief.txt", {exact: true}).check();
   await page.getByLabel("Your question").fill("How many independently verified sensors did Atlas use?");
   const retrievalStart = performance.now();
+  const streamed = page.waitForResponse((response) => response.url().endsWith("/turns") && response.request().method() === "POST");
   await page.getByRole("button", {name: "Ask KIP"}).click();
+  const turn = await streamed;
+  expect(turn.headers()["content-type"]).toContain("text/event-stream");
+  const answerStream = await turn.text();
+  expect(answerStream).toContain("event: progress");
+  expect(answerStream).toContain("event: complete");
   await expect(page.getByText(/Atlas places 2 independently/)).toBeVisible();
   timings.browserRagMs = Math.round(performance.now() - retrievalStart);
   await page.getByRole("button", {name: "Source 1", exact: true}).first().click();
   await expect(page.getByRole("dialog")).toContainText("atlas-brief.txt");
   await page.getByRole("button", {name: "Close", exact: true}).click();
+  await page.getByLabel("Ask a follow-up").fill("Show the supporting evidence in a table");
+  await page.reload();
+  await expect(page.getByLabel("Ask a follow-up")).toHaveValue("Show the supporting evidence in a table");
+  await expect(page.getByText(/Atlas places 2 independently/)).toBeVisible();
+  await page.getByText(/Execution and coverage/).first().click();
+  await expect(page.getByText("Document scope at execution")).toBeVisible();
+  await page.getByText("Outside the selected scope (6)", {exact: true}).click();
+  await expect(page.getByText("beacon-brief.txt · Outside the selected scope.", {exact: true})).toBeVisible();
+  await page.getByText("Give response feedback").click();
+  await page.getByLabel("Response feedback", {exact: true}).selectOption("helpful");
+  await page.getByRole("button", {name: "Save feedback"}).click();
+  await expect(page.getByText("Response feedback saved")).toBeVisible();
+  await page.getByLabel("Ask a follow-up").fill("Why did you only consider one document?");
+  await page.getByRole("button", {name: "Ask KIP"}).click();
+  await expect(page.getByText(/selected 1, and identified 1 as searchable/)).toBeVisible();
   if (process.env.KIP_SCREENSHOT_DIR) {
-    await page.getByText("Document scope", {exact: false}).click();
-    await page.screenshot({path: join(process.env.KIP_SCREENSHOT_DIR, "chat-with-sources.png"), fullPage: true});
+    for (const summary of await page.locator(".chat-thread details[open] > summary").all()) {
+      if (await summary.isVisible()) await summary.click();
+    }
+    await page.locator(".chat-scroll").evaluate((region) => {region.scrollTop = 0;});
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({path: join(process.env.KIP_SCREENSHOT_DIR, "chat-with-sources.png"), fullPage: true, animations: "disabled"});
   }
 
   await navigate(page, "Agent Studio");
-  await page.getByText("Document scope", {exact: false}).click();
+  await page.locator("details.scope > summary").click();
   for (const doc of fixtures) await page.getByLabel(doc.name, {exact: true}).check();
   await page.getByRole("textbox", {name: "Workflow task"}).fill("Summarize each of the six selected documents and include a citation map.");
   await page.getByRole("button", {name: "Run workflow"}).click();
@@ -142,25 +414,32 @@ test("workspace persistence, evidence and numerical analytics through the produc
     await page.getByRole("button", {name: "Run workflow"}).click();
     await expect(page.getByText("6 selected · 6 represented in synthesis · 0 uncovered")).toBeVisible();
   }
+  await page.reload();
+  await expect(page.getByRole("heading", {name: /Workflow report/})).toBeVisible();
 
-  if (process.env.KIP_SCREENSHOT_DIR) {
+  {
     const screenshotDir = process.env.KIP_SCREENSHOT_DIR;
-    mkdirSync(screenshotDir, {recursive: true});
+    if (screenshotDir) mkdirSync(screenshotDir, {recursive: true});
     for (const [viewport, width, height] of [["desktop", 1440, 1050], ["mobile", 390, 844]] as const) {
       await page.setViewportSize({width, height});
+      await page.emulateMedia({reducedMotion: viewport === "mobile" ? "reduce" : "no-preference"});
       for (const theme of ["dark", "light"] as const) {
         const themeButton = page.getByRole("button", {name: `Switch to ${theme} theme`});
         if (await themeButton.isVisible()) await themeButton.click();
         for (const [name, slug] of [["Overview", "overview"], ["Knowledge Chat", "chat"], ["Agent Studio", "studio"], ["Data Intelligence", "analytics"], ["Document Library", "library"], ["Settings & System", "settings"]]) {
           await navigate(page, name);
           await expect(page.locator("main h1")).toBeVisible();
+          if (slug === "chat") await expect(page.getByLabel("Ask a follow-up")).toBeVisible();
+          if (slug === "library") await expect(page.getByRole("row").filter({hasText: "quarterly-revenue.csv"})).toBeVisible();
+          if (slug === "analytics") await expect(page.getByRole("heading", {name: "Dataset preview"})).toBeVisible();
           await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width + 2);
-          await page.screenshot({path: join(screenshotDir, `${viewport}-${theme}-${slug}.png`), fullPage: true, animations: "disabled"});
+          if (viewport === "mobile") await expect(page.getByRole("navigation", {name: "Mobile navigation"}).getByRole("button", {name, exact: true})).toHaveCSS("transition-duration", "0s");
+          if (screenshotDir) await page.screenshot({path: join(screenshotDir, `${viewport}-${theme}-${slug}.png`), fullPage: true, animations: "disabled"});
         }
       }
     }
     await page.setViewportSize({width: 1440, height: 1050});
-    writeFileSync(join(screenshotDir, "performance.json"), JSON.stringify(timings, null, 2));
+    if (screenshotDir) writeFileSync(join(screenshotDir, "performance.json"), JSON.stringify(timings, null, 2));
   }
 
   await navigate(page, "Settings & System");
@@ -177,7 +456,7 @@ test("workspace persistence, evidence and numerical analytics through the produc
   await stop();
   await start();
   await page.reload();
-  await expect(page.getByRole("heading", {name: "Workspace overview"})).toBeVisible();
+  await expect(page.getByRole("heading", {name: "Settings & System"})).toBeVisible();
   await navigate(page, "Knowledge Chat");
   await page.getByRole("button", {name: "How many independently verified sensors did Atlas use?"}).click();
   await expect(page.getByText(/Atlas places 2 independently/)).toBeVisible();
@@ -195,9 +474,14 @@ test("workspace persistence, evidence and numerical analytics through the produc
   await expect(page.getByRole("row").filter({hasText: "atlas-brief.txt"})).toHaveCount(0);
 
   await page.getByRole("button", {name: "Release Acceptance Lab"}).click();
-  await page.getByLabel("Workspace name").fill("Isolated Lab");
-  await page.getByRole("button", {name: "Create workspace"}).click();
+  await page.getByRole("menuitem", {name: "Create workspace"}).click();
+  const workspaceForm = page.getByRole("dialog", {name: "Create workspace"});
+  await workspaceForm.getByLabel("Workspace name", {exact: true}).fill("Isolated Lab");
+  await workspaceForm.getByRole("button", {name: "Create workspace", exact: true}).click();
   await expect(page.getByRole("button", {name: "Isolated Lab"})).toBeVisible();
+  await navigate(page, "Knowledge Chat");
+  await expect(page.getByText("Your saved conversations appear here.")).toBeVisible();
+  await expect(page.getByRole("textbox", {name: "Your question"})).toHaveValue("");
   await navigate(page, "Document Library");
   await expect(page.getByText("Your library is empty")).toBeVisible();
   await page.getByLabel("Choose files").setInputFiles({name: "empty.txt", mimeType: "text/plain", buffer: Buffer.alloc(0)});

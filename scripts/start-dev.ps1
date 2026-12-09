@@ -13,10 +13,20 @@ foreach ($port in @(8000, 5173)) {
     } finally { $Listener.Stop() }
 }
 
-$env:DEPLOYMENT_PROFILE = "local"
+$env:PYTHONPATH = Join-Path $Root "backend"
+Push-Location -LiteralPath $Root
+try {
+    $SelectedProfile = & $Python -c "from app.core.config import get_capacity_profile; print(get_capacity_profile().name)" 2>$null
+    if ($LASTEXITCODE -ne 0) {
+        throw "KIP could not read its configuration. Check the root .env and DEPLOYMENT_PROFILE."
+    }
+} finally {
+    Pop-Location
+}
+if ($SelectedProfile -eq "cloud") { $SelectedProfile = "local" }
+$env:DEPLOYMENT_PROFILE = $SelectedProfile
 $env:ALLOW_LOCAL_PROVISIONING = "true"
 $env:WORKSPACE_AUTH_ENFORCE = "true"
-$env:PYTHONPATH = Join-Path $Root "backend"
 $env:DEV_STARTUP_ID = [guid]::NewGuid().ToString("N")
 $Backend = $null
 
@@ -31,7 +41,7 @@ try {
             $Response = Invoke-RestMethod -Uri "http://127.0.0.1:8000/ready" -TimeoutSec 2
             $Config = Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/v1/capabilities" -TimeoutSec 2
             if ($Response.status -eq "ready" -and $Response.startup_id -eq $env:DEV_STARTUP_ID -and
-                $Config.deployment_profile -eq "local" -and $Config.local_provisioning_enabled -and
+                $Config.deployment_profile -eq $SelectedProfile -and $Config.local_provisioning_enabled -and
                 $Config.workspace_auth_enforced -and $Config.embedding_dimensions -gt 0) {
                 $Ready = $true
                 break
@@ -47,7 +57,7 @@ try {
 
     Write-Host "Backend ready. Open http://127.0.0.1:5173 after Vite starts."
     Set-Location -LiteralPath (Join-Path $Root "frontend-web")
-    npm run dev -- --host 127.0.0.1 --strictPort
+    npm.cmd run dev -- --host 127.0.0.1 --strictPort
     if ($LASTEXITCODE -ne 0) { throw "Vite exited with code $LASTEXITCODE." }
 } finally {
     if ($Backend -and -not $Backend.HasExited) {

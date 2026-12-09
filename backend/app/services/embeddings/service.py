@@ -47,5 +47,9 @@ class EmbeddingService:
                 )
             )
 
-        request = EmbeddingRequest(inputs=inputs)
+        workspaces = {chunk.metadata.get("workspace_id") for chunk in chunks}
+        workspace_id = next(iter(workspaces)) if len(workspaces) == 1 else None
+        request = EmbeddingRequest(
+            inputs=inputs, workspace_id=workspace_id, purpose="document"
+        )
         return self.embed_texts(request)

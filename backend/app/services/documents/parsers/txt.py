@@ -1,7 +1,12 @@
 """UTF-8 plain-text parser."""
 
 from app.core.exceptions import DocumentParseError
-from app.services.documents.parsers.base import DocumentParser, ParseResult
+from app.services.documents.parsers.base import (
+    MAX_EXTRACTED_CHARS,
+    DocumentParser,
+    ParseResult,
+    text_line_spans,
+)
 
 
 class TxtParser(DocumentParser):
@@ -28,13 +33,20 @@ class TxtParser(DocumentParser):
             ) from exc
 
         text = text.replace("\ufeff", "").replace("\r\n", "\n").replace("\r", "\n")
+        if len(text) > MAX_EXTRACTED_CHARS:
+            raise DocumentParseError(
+                "Extracted text exceeds the limit. Split the file into smaller parts."
+            )
         return ParseResult(
             text=text,
             media_type="text/plain",
+            source_spans=text_line_spans(text),
             metadata={
                 "parser": self.name,
                 "encoding": "utf-8",
                 "filename": filename,
                 "size_bytes": len(content),
+                "completeness": "complete" if text.strip() else "none",
+                "warnings": "" if text.strip() else "The document contains no text.",
             },
         )
