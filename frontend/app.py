@@ -34,8 +34,19 @@ RAG_ENDPOINT = f"{API_BASE}/api/v1/rag/answer"
 FEEDBACK_ENDPOINT = f"{API_BASE}/api/v1/feedback"
 HEALTH_ENDPOINT = f"{API_BASE}/health"
 
-SUPPORTED_TYPES = ["txt", "md", "markdown", "pdf", "docx"]
-MAX_UPLOAD_MB = 2
+SUPPORTED_TYPES = [
+    "txt",
+    "md",
+    "markdown",
+    "pdf",
+    "docx",
+    "csv",
+    "tsv",
+    "xlsx",
+    "pptx",
+    "json",
+]
+MAX_UPLOAD_MB = 10
 
 st.set_page_config(
     page_title="KIP — Knowledge Intelligence Platform",
@@ -48,6 +59,8 @@ st.set_page_config(
 
 if "workspace_id" not in st.session_state or not st.session_state.workspace_id:
     st.session_state.workspace_id = secrets.token_urlsafe(32)
+if "workspace_token" not in st.session_state:
+    st.session_state.workspace_token = ""
 
 if "uploaded_docs" not in st.session_state:
     st.session_state.uploaded_docs = []
@@ -59,6 +72,10 @@ if "last_query" not in st.session_state:
     st.session_state.last_query = ""
 if "last_query_error" not in st.session_state:
     st.session_state.last_query_error = None
+if "last_agent_result" not in st.session_state:
+    st.session_state.last_agent_result = None
+if "last_agent_error" not in st.session_state:
+    st.session_state.last_agent_error = None
 if "query_key_version" not in st.session_state:
     st.session_state.query_key_version = 0
 if "docs_loaded_for_ws" not in st.session_state:
@@ -82,7 +99,54 @@ if "feedback_key_version" not in st.session_state:
 
 def _get_headers() -> dict[str, str]:
     ws_id = st.session_state.get("workspace_id", "")
-    return {"X-KIP-Workspace-ID": ws_id}
+    headers: dict[str, str] = {"X-KIP-Workspace-ID": ws_id}
+    ws_token = st.session_state.get("workspace_token", "")
+    if ws_token:
+        headers["X-KIP-Workspace-Token"] = ws_token
+    return headers
+
+
+def _reset_workspace_state() -> None:
+    """Reset all workspace-specific UI state when switching or creating workspaces."""
+    st.session_state.uploaded_docs = []
+    st.session_state.last_answer = None
+    st.session_state.last_sources = []
+    st.session_state.last_query = ""
+    st.session_state.last_query_error = None
+    st.session_state.query_key_version += 1
+    st.session_state.docs_loaded_for_ws = st.session_state.get("workspace_id")
+    st.session_state.last_index_result = None
+    st.session_state.last_index_results = []
+    st.session_state.last_agent_result = None
+    st.session_state.last_agent_error = None
+
+
+def _provision_workspace(
+    name: str = "KIP Workspace",
+    admin_key: str | None = None,
+    timeout: int | None = None,
+) -> tuple[bool, dict | str]:
+    """Provision a new workspace via the backend API."""
+    key = admin_key if admin_key is not None else os.getenv("ADMIN_API_KEY", "")
+    if not key:
+        return (
+            False,
+            "Admin key not configured (ADMIN_API_KEY). Cannot provision workspace.",
+        )
+    req_timeout = timeout or 15
+    api_base = os.getenv("KIP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    try:
+        resp = requests.post(
+            f"{api_base}/api/v1/workspaces",
+            json={"name": name},
+            headers={"X-KIP-Admin-Key": key},
+            timeout=req_timeout,
+        )
+        if resp.status_code == 200:
+            return True, resp.json()
+        return False, f"Workspace provisioning failed (HTTP {resp.status_code})."
+    except requests.exceptions.RequestException as exc:
+        return False, f"Workspace provisioning failed: {type(exc).__name__}"
 
 
 def _resolve_document_name(doc_id: str, uploaded_docs: list[dict]) -> str:
@@ -201,15 +265,43 @@ def _ask_question(query: str, top_k: int) -> dict:
     return response.json()
 
 
+def _delete_workspace_document(document_id: str, timeout: int | None = None) -> dict:
+    """Delete an indexed document from the current workspace."""
+    if timeout is None:
+        timeout = 30 if _is_local_url(API_BASE) else 60
+    url = f"{DOCUMENTS_ENDPOINT}/{document_id}"
+    response = requests.delete(
+        url,
+        headers=_get_headers(),
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    return response.json()
+
+
 def _api_error_message(exc: requests.HTTPError) -> str:
+    status_code = exc.response.status_code if exc.response is not None else 0
     try:
         body = exc.response.json()
         if "detail" in body:
-            return str(body["detail"])
-        error = body.get("error", {})
-        return f"[{error.get('code', 'error')}] {error.get('message', str(exc))}"
+            msg = str(body["detail"])
+        elif "error" in body and isinstance(body["error"], dict):
+            error = body["error"]
+            msg = f"[{error.get('code', 'error')}] {error.get('message', str(exc))}"
+        else:
+            msg = str(body)
     except Exception:
-        return str(exc)
+        msg = str(exc)
+
+    if status_code == 400:
+        return f"{msg} (Verify document format and file integrity)"
+    elif status_code == 415:
+        return f"{msg} (Supported: TXT, MD, PDF, DOCX)"
+    elif status_code == 429:
+        return f"{msg} (Workspace rate or capacity limit reached)"
+    elif status_code in (502, 503, 504):
+        return f"Service timeout ({status_code}): Upstream backend or service temporarily unavailable. This is an infrastructure issue, not an invalid document."
+    return msg
 
 
 # Synchronize documents from backend if workspace switched or on initial load
@@ -236,50 +328,60 @@ with st.sidebar:
     st.header("Workspace")
     st.caption("Each workspace is isolated from other workspaces.")
 
-    st.markdown("**Workspace access token**")
+    st.markdown("**Workspace ID**")
     st.code(st.session_state.workspace_id, language=None)
-    st.caption(
-        "Keep this token to resume this workspace from another browser or device."
-    )
+    if st.session_state.workspace_token:
+        st.caption("Authenticated with workspace access token.")
+    else:
+        st.caption(
+            "Provision a workspace or connect with an ID and access token."
+        )
 
     if st.button("Create New Workspace", use_container_width=True):
-        st.session_state.workspace_id = secrets.token_urlsafe(32)
-        st.session_state.uploaded_docs = []
-        st.session_state.last_answer = None
-        st.session_state.last_sources = []
-        st.session_state.last_query = ""
-        st.session_state.last_query_error = None
-        st.session_state.query_key_version += 1
-        st.session_state.docs_loaded_for_ws = st.session_state.workspace_id
-        st.session_state.last_index_result = None
-        st.session_state.last_index_results = []
-        st.rerun()
+        if os.getenv("ADMIN_API_KEY", ""):
+            ok, result = _provision_workspace()
+            if ok and isinstance(result, dict):
+                st.session_state.workspace_id = result["workspace_id"]
+                st.session_state.workspace_token = result["token"]
+                _reset_workspace_state()
+                st.success("New workspace provisioned. Save your token securely.")
+                st.code(result["token"], language=None)
+                st.rerun()
+            else:
+                st.error(str(result))
+        else:
+            st.session_state.workspace_id = secrets.token_urlsafe(32)
+            st.session_state.workspace_token = ""
+            _reset_workspace_state()
+            st.rerun()
 
     st.divider()
     st.subheader("Resume existing workspace")
-    st.caption("Paste a workspace access token to reconnect to an existing workspace.")
+    st.caption("Enter your workspace ID and access token to reconnect.")
+    resume_ws_id = st.text_input(
+        "Workspace ID",
+        placeholder="Paste workspace ID…",
+        key="resume_input",
+    )
     resume_token = st.text_input(
         "Workspace access token",
         placeholder="Paste workspace access token…",
-        key="resume_input",
-        label_visibility="collapsed",
+        type="password",
+        key="resume_token_input",
     )
     if st.button("Connect", use_container_width=True):
+        id_clean = resume_ws_id.strip()
         token_clean = resume_token.strip()
-        if token_clean and len(token_clean) >= 8:
-            st.session_state.workspace_id = token_clean
+        if id_clean and len(id_clean) >= 8:
+            st.session_state.workspace_id = id_clean
+            st.session_state.workspace_token = token_clean
+            _reset_workspace_state()
             st.session_state.uploaded_docs = _fetch_workspace_documents()
-            st.session_state.docs_loaded_for_ws = token_clean
-            st.session_state.last_answer = None
-            st.session_state.last_sources = []
-            st.session_state.last_query = ""
-            st.session_state.last_query_error = None
-            st.session_state.query_key_version += 1
-            st.session_state.last_index_result = None
-            st.session_state.last_index_results = []
             st.rerun()
         else:
-            st.error("Please enter a valid workspace token (minimum 8 characters).")
+            st.error(
+                "Please enter a valid workspace ID (minimum 8 characters)."
+            )
 
     if st.button("Reload Documents", use_container_width=True):
         st.session_state.uploaded_docs = _fetch_workspace_documents()
@@ -520,6 +622,10 @@ with col_left:
             seen_doc_ids.add(doc_id)
             chunks = doc.get("chunks_indexed", 0)
             filename = doc.get("filename", "document")
+            indexed_at = doc.get("indexed_at")
+            indexed_at_str = (
+                str(indexed_at) if indexed_at else "Unavailable (legacy record)"
+            )
             with st.expander(
                 f"📄 {filename} — {chunks} chunks",
                 expanded=False,
@@ -527,12 +633,38 @@ with col_left:
                 st.json(
                     {
                         "document_id": doc_id,
+                        "filename": filename,
                         "media_type": doc.get("media_type", "—"),
                         "chunks_indexed": chunks,
                         "size_bytes": f"{doc.get('size_bytes', 0):,} bytes",
+                        "indexed_at": indexed_at_str,
                         "status": doc.get("status", "indexed"),
                     }
                 )
+                if st.button(
+                    f"🗑️ Delete '{filename}'",
+                    key=f"del_doc_{doc_id}",
+                    type="secondary",
+                    use_container_width=True,
+                ):
+                    with st.spinner(f"Deleting '{filename}' from workspace…"):
+                        try:
+                            _delete_workspace_document(doc_id)
+                            st.session_state.uploaded_docs = (
+                                _fetch_workspace_documents()
+                            )
+                            st.session_state.last_answer = None
+                            st.session_state.last_sources = []
+                            st.session_state.last_query = ""
+                            st.session_state.query_key_version += 1
+                            st.success(f"Deleted '{filename}' successfully.")
+                            st.rerun()
+                        except requests.HTTPError as e:
+                            st.error(
+                                f"Deletion failed: {_api_error_message(e)}"
+                            )
+                        except Exception as e:
+                            st.error(f"Failed to delete document: {e}")
     else:
         st.info(
             "No documents indexed in this workspace yet. "
@@ -595,7 +727,11 @@ with col_right:
         sources = st.session_state.last_sources
         if sources:
             st.divider()
-            st.markdown(f"##### Sources ({len(sources)})")
+            st.markdown(f"##### Evidence Sources ({len(sources)})")
+            st.caption(
+                "Citations in the generated answer (e.g. `[1]`, `[2]`) correspond to the "
+                "evidence sources below in retrieval order. Verification is at chunk level."
+            )
             for i, src in enumerate(sources, start=1):
                 doc_id = src.get("document_id", "")
                 filename = _resolve_document_name(
@@ -607,12 +743,16 @@ with col_right:
                 chunk_id = src.get("chunk_id", "—")
                 excerpt = src.get("text", "")
 
-                st.markdown(f"**{i}. {filename}**")
-                st.caption(f"Chunk {rank} · Relevance: {score_str}")
+                st.markdown(f"**[{i}] {filename}**")
+                st.caption(
+                    f"Rank #{rank} · Relevance Score: {score_str} · Chunk ID: `{chunk_id}`"
+                )
 
-                with st.expander("▸ View retrieved excerpt", expanded=False):
+                with st.expander(
+                    f"▸ Inspect Evidence Passage [{i}]", expanded=False
+                ):
                     st.text(excerpt)
-                    st.caption(f"Chunk ID: `{chunk_id}` · Document ID: `{doc_id}`")
+                    st.caption(f"Document ID: `{doc_id}` · Chunk ID: `{chunk_id}`")
         else:
             st.divider()
             st.info(
@@ -621,6 +761,194 @@ with col_right:
             )
 
 st.divider()
+
+def _render_response_blocks(blocks: list[dict]) -> None:
+    """Render validated adaptive response blocks safely without raw HTML."""
+    for blk in blocks:
+        btype = blk.get("type")
+        if btype == "heading":
+            st.markdown(f"{'#' * blk.get('level', 2)} {blk.get('text', '')}")
+        elif btype == "paragraph":
+            st.markdown(blk.get("text", ""))
+        elif btype == "metric":
+            val = blk.get("value", "")
+            unit = blk.get("unit", "")
+            st.metric(label=blk.get("label", ""), value=f"{val} {unit}".strip())
+        elif btype == "table":
+            if blk.get("title"):
+                st.markdown(f"**{blk['title']}**")
+            st.dataframe(blk.get("rows", []), use_container_width=True)
+        elif btype == "chart":
+            st.markdown(f"**{blk.get('title', 'Chart')}**")
+            data = blk.get("data", [])
+            x_k = blk.get("x_key")
+            y_k = blk.get("y_key")
+            ctype = blk.get("chart_type", "bar")
+            if data and x_k and y_k:
+                chart_df = {
+                    x_k: [r.get(x_k) for r in data],
+                    y_k: [r.get(y_k) for r in data],
+                }
+                if ctype == "line":
+                    st.line_chart(chart_df, x=x_k, y=y_k)
+                elif ctype == "area":
+                    st.area_chart(chart_df, x=x_k, y=y_k)
+                elif ctype == "scatter":
+                    st.scatter_chart(chart_df, x=x_k, y=y_k)
+                else:
+                    st.bar_chart(chart_df, x=x_k, y=y_k)
+        elif btype == "diagram":
+            st.markdown(f"**{blk.get('title', 'Diagram')}**")
+            nodes = blk.get("nodes", [])
+            edges = blk.get("edges", [])
+            lines = ["flowchart TD"]
+            for n in nodes:
+                lines.append(f'    {n["id"]}["{n["label"]}"]')
+            for e in edges:
+                if e.get("label"):
+                    lines.append(
+                        f'    {e["source"]} -->|"{e["label"]}"| {e["target"]}'
+                    )
+                else:
+                    lines.append(f"    {e['source']} --> {e['target']}")
+            st.code("\n".join(lines), language="mermaid")
+        elif btype == "warning":
+            st.warning(blk.get("text", ""))
+
+
+def _run_agent_task(
+    task: str,
+    mode: str,
+    document_ids: list[str] | None = None,
+    profile: str = "intelligent",
+    timeout: int | None = None,
+) -> dict:
+    """Submit a bounded agentic research request to the backend."""
+    payload: dict = {"task": task, "mode": mode, "profile": profile}
+    if document_ids:
+        payload["document_ids"] = document_ids
+    api_base = os.getenv("KIP_API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+    resp = requests.post(
+        f"{api_base}/api/v1/agents/run",
+        json=payload,
+        headers=_get_headers(),
+        timeout=timeout or 60,
+    )
+    resp.raise_for_status()
+    return resp.json()
+
+
+st.divider()
+with st.expander("Agentic Research (v2.0 Preview)", expanded=False):
+    st.caption(
+        "Run bounded multi-step research, comparison, or contradiction analysis "
+        "scoped to this workspace."
+    )
+    agent_mode = st.selectbox(
+        "Workflow Mode",
+        options=[
+            "agentic_research",
+            "multi_doc_comparison",
+            "contradiction_analysis",
+            "evidence_brief",
+            "document_summary",
+        ],
+        key="agent_mode_select",
+    )
+    agent_profile = st.selectbox(
+        "Execution Profile",
+        options=["intelligent", "quick", "deep_research"],
+        key="agent_profile_select",
+    )
+    doc_options = {
+        d.get("filename", d.get("document_id", "")): d.get(
+            "document_id", d.get("id", "")
+        )
+        for d in st.session_state.uploaded_docs
+        if d.get("document_id") or d.get("id")
+    }
+    selected_doc_names = st.multiselect(
+        "Scope to documents (optional)",
+        options=list(doc_options.keys()),
+        key="agent_doc_scope",
+    )
+    agent_task = st.text_input(
+        "Research Task",
+        placeholder="e.g., Compare key findings across uploaded reports…",
+        key=f"agent_task_input_{st.session_state.query_key_version}",
+    )
+    if st.button("Run Agent", key="run_agent_btn"):
+        if not agent_task.strip():
+            st.warning("Please enter a research task.")
+        else:
+            st.session_state.last_agent_error = None
+            scoped_ids = [doc_options[n] for n in selected_doc_names] or None
+            with st.spinner("Running bounded agentic workflow…"):
+                try:
+                    st.session_state.last_agent_result = _run_agent_task(
+                        agent_task.strip(), agent_mode, scoped_ids, agent_profile
+                    )
+                except requests.HTTPError as e:
+                    st.session_state.last_agent_result = None
+                    st.session_state.last_agent_error = (
+                        f"Agent failed: {_api_error_message(e)}"
+                    )
+                except Exception as e:
+                    st.session_state.last_agent_result = None
+                    st.session_state.last_agent_error = f"Agent error: {e}"
+
+    if st.session_state.last_agent_error:
+        st.error(st.session_state.last_agent_error)
+    elif st.session_state.last_agent_result:
+        res = st.session_state.last_agent_result
+        st.markdown(
+            f"**Status:** `{res.get('status')}` | "
+            f"**Reason:** `{res.get('stopping_reason')}`"
+        )
+        st.markdown(res.get("report", ""))
+        if res.get("blocks"):
+            _render_response_blocks(res["blocks"])
+        if res.get("evidence"):
+            with st.expander("Evidence Ledger", expanded=False):
+                for ev in res["evidence"]:
+                    st.markdown(
+                        f"**[{ev['evidence_id']}]** {ev['filename']} — "
+                        f"{ev['content'][:250]}…"
+                    )
+        if res.get("trace"):
+            with st.expander("Sanitized Execution Trace", expanded=False):
+                st.json(res["trace"])
+
+        import json as _json
+
+        export_payload = {
+            "run_id": res.get("run_id"),
+            "mode": res.get("mode"),
+            "status": res.get("status"),
+            "stopping_reason": res.get("stopping_reason"),
+            "report": res.get("report", ""),
+            "evidence": res.get("evidence", []),
+            "execution_metrics": res.get("execution_metrics", {}),
+            "warnings": res.get("warnings", []),
+        }
+        col_md, col_json = st.columns(2)
+        with col_md:
+            st.download_button(
+                "Export Markdown",
+                data=res.get("report", ""),
+                file_name=f"kip_report_{res.get('run_id', 'export')}.md",
+                mime="text/markdown",
+                key="export_agent_md",
+            )
+        with col_json:
+            st.download_button(
+                "Export JSON",
+                data=_json.dumps(export_payload, indent=2),
+                file_name=f"kip_report_{res.get('run_id', 'export')}.json",
+                mime="application/json",
+                key="export_agent_json",
+            )
+
 
 # Feedback collection
 with st.expander("💬 Help Improve KIP", expanded=False):

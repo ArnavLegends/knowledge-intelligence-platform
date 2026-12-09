@@ -296,6 +296,41 @@ class QdrantVectorStoreProvider(VectorStoreProvider):
         except Exception as e:
             raise VectorStoreError(f"Qdrant delete_document failed: {e}") from e
 
+    def document_vector_ids(self, document_id: str, workspace_id: str) -> list[str]:
+        scope = qmodels.Filter(
+            must=[
+                qmodels.FieldCondition(
+                    key="workspace_id", match=qmodels.MatchValue(value=workspace_id)
+                ),
+                qmodels.FieldCondition(
+                    key="document_id", match=qmodels.MatchValue(value=document_id)
+                ),
+            ]
+        )
+        ids = []
+        offset = None
+        try:
+            while True:
+                points, offset = self._client.scroll(
+                    collection_name=self._collection_name,
+                    scroll_filter=scope,
+                    limit=256,
+                    offset=offset,
+                    with_payload=["chunk_id"],
+                    with_vectors=False,
+                )
+                ids.extend(
+                    point.payload["chunk_id"]
+                    for point in points
+                    if point.payload and "chunk_id" in point.payload
+                )
+                if offset is None:
+                    return ids
+        except Exception as exc:
+            raise VectorStoreError(
+                "Could not look up existing document vectors."
+            ) from exc
+
     def list_documents(self, workspace_id: str) -> list[dict[str, Any]]:
         if not workspace_id or not workspace_id.strip():
             raise VectorStoreError("workspace_id is required for list_documents.")
@@ -335,6 +370,7 @@ class QdrantVectorStoreProvider(VectorStoreProvider):
                     "size_bytes": p.get("size_bytes", 0),
                     "parser": p.get("parser", ""),
                     "status": "indexed",
+                    "indexed_at": p.get("indexed_at"),
                 }
             docs_map[doc_id]["chunks_indexed"] += 1
 
@@ -348,6 +384,7 @@ class QdrantVectorStoreProvider(VectorStoreProvider):
         threshold: float | None = None,
         document_id: str | None = None,
         filters: dict[str, Any] | None = None,
+        visibility: tuple[list[str], list[str]] | None = None,
     ) -> list[VectorSearchResult]:
         if not workspace_id or not workspace_id.strip():
             raise VectorStoreError("workspace_id is required for vector search.")
@@ -372,10 +409,35 @@ class QdrantVectorStoreProvider(VectorStoreProvider):
                 must_conditions.append(
                     qmodels.FieldCondition(
                         key=str(k),
-                        match=qmodels.MatchValue(value=v),
+                        match=qmodels.MatchAny(any=v)
+                        if k == "document_id" and isinstance(v, list)
+                        else qmodels.MatchValue(value=v),
                     )
                 )
 
+        if visibility is not None:
+            active, managed = visibility
+            legacy = qmodels.Filter(
+                must=[
+                    qmodels.IsEmptyCondition(
+                        is_empty=qmodels.PayloadField(key="index_generation")
+                    )
+                ]
+            )
+            if managed:
+                legacy.must_not = [
+                    qmodels.FieldCondition(
+                        key="document_id", match=qmodels.MatchAny(any=managed)
+                    )
+                ]
+            allowed = [legacy]
+            if active:
+                allowed.append(
+                    qmodels.FieldCondition(
+                        key="index_generation", match=qmodels.MatchAny(any=active)
+                    )
+                )
+            must_conditions.append(qmodels.Filter(should=allowed))
         filter_ = qmodels.Filter(must=must_conditions)
 
         try:

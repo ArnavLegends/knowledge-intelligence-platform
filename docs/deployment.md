@@ -1,169 +1,105 @@
-# Knowledge Intelligence Platform (KIP) — Deployment Guide
+# KIP v2.0.0 deployment
 
-## 1. Architecture Overview
+The reference installation runs React and FastAPI on one host. During local development Vite proxies API calls to the backend. FastAPI serves the production React build from the same origin when `frontend-web/dist/index.html` exists.
 
-KIP v1.3 is architected for zero-cost ($0 / ₹0) public deployment across free-tier cloud infrastructure:
+## Windows development
 
-```text
-┌────────────────────────────────┐
-│   Streamlit Community Cloud    │  (Frontend UI)
-│          KIP Frontend          │
-└───────────────┬────────────────┘
-                │ HTTPS (KIP_API_BASE_URL)
-                ▼
-┌────────────────────────────────┐
-│        FastAPI on Render       │  (Stateless API Backend)
-│    (LRU Caches & Concurrency)  │
-└───────┬───────────────┬────────┘
-        │               │ HTTPS GET
-        ▼               ▼
-┌───────────────┐ ┌────────────────────────┐
-│  Qdrant Free  │ │  Google Apps Script    │
-│  Vector Store │ │  Web App (doGet)       │
-└───────┬───────┘ └───────────┬────────────┘
-        │                     ▼
-        ▼             ┌────────────────┐
-┌───────────────┐     │  Google Sheet  │
-│  Gemini API   │     │  (Feedback DB) │
-│  Free Tier    │     └────────────────┘
-└───────────────┘
+From the repository root with Python 3.12 and Node.js 22 installed:
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm ci --prefix frontend-web
+.\scripts\start-dev.ps1
 ```
 
-- **Frontend:** Streamlit Community Cloud (runs `frontend/app.py`). Contains NO database or LLM secrets; only knows `KIP_API_BASE_URL`.
-- **Backend:** FastAPI Web Service hosted on Render Free tier. Binds `0.0.0.0` and `$PORT`. Holds credentials securely in backend environment variables. Includes in-memory LRU search and embedding caching and thread-offloaded execution.
-- **Vector Database:** Qdrant Cloud Free tier cluster. Uses a single collection (`knowledge_base`) with indexed payload-based multitenancy.
-- **Embeddings & LLM:** Google Gemini Free Tier (`gemini-embedding-2` / `text-embedding-004` with 768 dimensions and `gemini-2.5-flash`).
-- **Feedback Persistence:** Google Apps Script Web App receiving authenticated HTTPS GET query parameters and appending to a Google Sheet (`Sheet1`).
+Set provider credentials in the existing or newly copied `.env`. The script uses a loopback backend, validates the new process's readiness and runs Vite on port 5173. Use [the Vite UI](http://127.0.0.1:5173/) and [FastAPI's schema explorer](http://127.0.0.1:8000/docs). Keep the React and API origin host consistent during development so the browser can replay the workspace session.
 
----
+The launcher defaults to `local` and honors `local_extended` in the process environment or root `.env`. The process environment takes precedence. From the same PowerShell session, set `$env:DEPLOYMENT_PROFILE = 'local_extended'` before running the launcher to select the larger ceilings. Omit `RETRIEVAL_DEFAULT_THRESHOLD` to leave the optional distance filter unset. An empty assignment for that numeric setting prevents settings validation.
 
-## 2. Multi-Tenancy & Workspace Isolation
+## Same-origin build
 
-KIP enforces workspace-based multi-tenancy:
-- **Private Workspace Token:** Each user or session generates or inputs a high-entropy workspace token (via `secrets.token_urlsafe(32)`).
-- **Mandatory Header:** Every document upload, document listing, semantic retrieval, and RAG query sends `X-KIP-Workspace-ID: <token>`.
-- **Deterministic Point IDs:** Vector IDs in Qdrant are generated deterministically using UUID5 scoped to the workspace (`uuid5(NAMESPACE_URL, "kip://<workspace_id>/<chunk_id>")`).
-- **Strict Query Filtering:** All vector searches and document listings filter strictly by `workspace_id == requested_workspace_id`. Cross-workspace contamination is blocked at both the vector engine and service layers.
-- **Idempotency:** Uploading the same document twice in the same workspace is an idempotent no-op. Uploading the same document in two different workspaces creates two independent, isolated document entries.
-- **Cache Isolation:** Search cache keys are explicitly partitioned by `workspace_id`, and document ingestion invalidates only the matching workspace's cache entries.
+The following POSIX commands express the same build and loopback launch used by the application and container. The Windows startup script remains the reference developer path.
 
----
+```sh
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install -e ".[dev]"
+test -f .env || cp .env.example .env
+npm ci --prefix frontend-web
+npm run build --prefix frontend-web
+PYTHONPATH=backend DEPLOYMENT_PROFILE=local ALLOW_LOCAL_PROVISIONING=true \
+  python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --no-proxy-headers
+```
 
-## 3. Persistence Model
+The React application then opens at [port 8000](http://127.0.0.1:8000/). On Windows, run the same npm commands and set `$env:PYTHONPATH = "backend"`, `$env:DEPLOYMENT_PROFILE = "local"` and `$env:ALLOW_LOCAL_PROVISIONING = "true"` before the equivalent Uvicorn command using `.venv\Scripts\python.exe`.
 
-### What Persists:
-- **Documents & Metadata:** Document IDs, filenames, chunk counts, media types, and sizes persist in Qdrant payloads.
-- **Embeddings & Chunks:** Text chunks and their normalized embedding vectors persist across Render backend restarts and sleeping instances.
-- **Resumed Sessions:** Entering an existing workspace token connects immediately to that workspace's knowledge base.
-- **User Feedback:** Submitted feedback entries (rating category, text, workspace ID, timestamp) persist in Google Sheets via the Apps Script GET webhook.
+## Provider and application settings
 
-### What Does NOT Persist Yet:
-- User accounts / passwords (authentication is token-based bearer access).
-- Cross-session chat transcript history.
+[The example environment file](../.env.example) is the opt-in application template. Backend code defaults apply without it. Set the runtime environment before starting FastAPI and restart it to pick up changes.
 
----
+| Variable | Template or backend default | Accepted values and effect |
+| --- | --- | --- |
+| `ENVIRONMENT`, `DEBUG`, `LOG_LEVEL` | `development`, `false`, `INFO` | Set production environment and keep debug off on a hosted service. |
+| `LLM_PROVIDER`, `LLM_MODEL` | Template and Render use `gemini`, `gemini-3.5-flash-lite`. Backend uses `openai`, `gpt-4o-mini`. | Select a configured Gemini or OpenAI generation model. |
+| `LLM_API_KEY` | Blank | Server-side provider access credential. |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | Template and Render use `gemini`, `gemini-embedding-2`, `768`. Backend uses `openai`, `text-embedding-3-small`, `768`. | `gemini`, `openai`, or `local_onnx`. Dimension and model must match the selected embedding space and index. |
+| `EMBEDDING_API_KEY` | Blank | Separate remote embedding credential. Blank falls back to `LLM_API_KEY`. Supply a separate credential when providers differ. |
+| `EMBEDDING_REQUESTS_PER_MINUTE`, `EMBEDDING_TOKENS_PER_MINUTE`, `EMBEDDING_REQUESTS_PER_DAY` | `0` | Optional nonnegative local rolling quota limits. Zero lets the provider enforce its limit for that window. |
+| `EMBEDDING_QUOTA_PROJECT`, `EMBEDDING_CONCURRENCY` | Blank, `4` | Non-secret project grouping for durable reservations. Concurrency is at least 2 and reserves access for interactive work. |
+| `EMBEDDING_BATCH_MAX_INPUTS`, `EMBEDDING_BATCH_MAX_TOKENS`, `EMBEDDING_MAX_INPUT_TOKENS` | `64`, `30000`, `8192` | Batch caps and per-input token budget. |
+| `EMBEDDING_PERSISTENT_CACHE_ENTRIES`, `EMBEDDING_PERSISTENT_CACHE_BYTES` | `8192`, `67108864` | Workspace-scoped cached embeddings. A zero bound disables persistent caching. |
+| `VECTOR_STORE_PROVIDER` | `chroma` locally, `qdrant` in the Render template. | Select Chroma or Qdrant. |
+| `VECTOR_STORE_COLLECTION`, `VECTOR_STORE_PERSIST_DIRECTORY` | `knowledge_base`, `./.chroma_data` | Chroma base collection and persistent location. An empty directory value selects ephemeral Chroma. |
+| `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_COLLECTION`, `QDRANT_TIMEOUT_SECONDS` | Blank connection values, `knowledge_base`, `10` | Qdrant endpoint, service credential, base collection and timeout. |
+| `DEPLOYMENT_PROFILE` | `cloud` in backend, local in reference launcher | `cloud`, `local`, `local_extended`. `extended_local` is accepted as an alias. |
+| `WORKSPACE_DB_PATH`, `DOCUMENT_STORAGE_DIR` | `./.data/kip_workspaces.db`, `./.data/document_store` | SQLite state and retained source storage. |
+| `WORKSPACE_AUTH_ENFORCE`, `ALLOW_LOCAL_PROVISIONING`, `ADMIN_API_KEY` | `true`, `false`, blank | Keep workspace authentication enabled. Provisioning requires the administrator key or eligible loopback-only local configuration. |
+| `ENABLE_DIRECT_LLM_ENDPOINT` | `false` | Optional administrator-only direct generation bypass. |
+| `FEEDBACK_WEBHOOK_URL`, `FEEDBACK_WEBHOOK_TOKEN`, `FEEDBACK_TRANSPORT_METHOD` | Blank URL/token, `POST` | Optional external feedback. Configure HTTPS and a destination that returns `OK`. Legacy GET puts the token and feedback in the URL query and is intended for the older receiver only. |
 
-## 4. Free-Tier Operational Characteristics
+SQLite, source extraction, lexical indexes, deterministic analytics, Chroma and installed ONNX inference can run locally. Gemini and OpenAI inference, cloud Qdrant, and remote feedback require network access and service availability. The normal test suite and browser fixture use deterministic providers.
 
-1. **Render Cold Starts:**
-   - On the Render Free tier, the service spins down after 15 minutes of inactivity.
-   - The first request after sleep may take 30–50 seconds to respond. Subsequent requests respond rapidly.
-2. **Qdrant Free Cluster:**
-   - Free clusters remain active as long as requests are periodically made.
-   - Single collection multitenancy keeps resource utilization well below cluster limits.
-3. **Workspace Limits:**
-   - `MAX_DOCUMENTS_PER_WORKSPACE=50`
-   - `MAX_CHUNKS_PER_WORKSPACE=1000`
-   - Prevents quota exhaustion on free clusters.
-4. **Google Apps Script Execution Limits:**
-   - Free Google accounts support up to 20,000 URL fetch / web app invocations daily, far exceeding expected testing volume.
+## Storage and recovery
 
----
+| Profile | Per-file upload | Workspace source bytes | Documents | Chunks | Default free-disk floor |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `cloud` | 10 MiB | 50 MiB | 50 | 5,000 | 128 MiB |
+| `local` | 100 MiB | 1 GiB | 200 | 20,000 | 512 MiB |
+| `local_extended` | 250 MiB | 10 GiB | 2,000 | 200,000 | 1 GiB |
 
-## 5. Step-by-Step Deployment Instructions
+Explicit `MAX_UPLOAD_BYTES`, `MAX_WORKSPACE_BYTES`, `MAX_DOCUMENTS_PER_WORKSPACE` and `MAX_CHUNKS_PER_WORKSPACE` reduce profile ceilings. `MINIMUM_FREE_DISK_BYTES` overrides the floor. `MAX_RETAINED_VERSIONS` defaults to 5. Settings and `GET /api/v1/storage/capacity` present the deployed profile, retained bytes, reservations and relevant cleanup details. Extended ceilings describe configuration. [Validation scope](Benchmarking.md)
 
-### Step 1: Create Free Qdrant Cluster
-1. Sign up at [cloud.qdrant.io](https://cloud.qdrant.io).
-2. Create a **Free Tier** cluster (choose any region).
-3. Copy the **Cluster URL** (e.g., `https://xxxxxx.us-east4-0.gcp.cloud.qdrant.io:6333`).
-4. Generate an **API Key** from the Qdrant Cloud console.
+For backup, stop the service and copy the SQLite database and its state, source directory and compatible Chroma collection together. Back up remote Qdrant separately. Store workspace recovery files as credentials. A recovery file reconnects to persisted data and cannot restore missing storage. Run one backend process against the reference local installation. Within that process the executor, locks and caches coordinate bounded work.
 
-### Step 2: Configure Feedback Persistence Webhook (Google Apps Script + Google Sheet)
-1. Create a new Google Sheet named `KIP User Feedback`.
-2. Open **Extensions** -> **Apps Script**.
-3. Implement a `doGet(e)` handler that extracts query parameters (`token`, `category`, `message`, `workspace_id`, `timestamp`), verifies the token against a shared secret, and appends the row to `Sheet1`.
-   *(Note: Earlier v1.1 implementation used an HTTP POST webhook. During production validation, Google Apps Script returned HTTP 404 on POST requests before runtime invocation. Commit `ce1c42a` migrated transport to authenticated HTTPS GET query parameters, verified end-to-end).*
-4. Click **Deploy** -> **New deployment**.
-5. Select **Web app**, set **Execute as: Me**, and set **Who has access: Anyone**.
-6. Copy the Web App URL (ending in `/exec`).
-7. Note your shared secret token (e.g., generated with `python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+## Local embedding setup and index migration
 
-### Step 3: Deploy Backend to Render
-1. Sign up at [render.com](https://render.com).
-2. Click **New +** -> **Web Service**.
-3. Connect your GitHub repository (`ArnavLegends/knowledge-intelligence-platform`).
-4. Select the **Free** plan.
-5. Set:
-   - **Runtime:** `Python`
-   - **Build Command:** `pip install -e .`
-   - **Start Command:** `PYTHONPATH=backend uvicorn app.main:app --host 0.0.0.0 --port $PORT`
-6. Add Environment Variables in the Render Dashboard:
-   - `ENVIRONMENT`: `production`
-   - `DEBUG`: `false`
-   - `VECTOR_STORE_PROVIDER`: `qdrant`
-   - `QDRANT_URL`: `<your-qdrant-cluster-url>`
-   - `QDRANT_API_KEY`: `<your-qdrant-api-key>`
-   - `QDRANT_COLLECTION`: `knowledge_base`
-   - `LLM_PROVIDER`: `gemini`
-   - `EMBEDDING_PROVIDER`: `gemini`
-   - `LLM_MODEL`: `gemini-2.5-flash`
-   - `EMBEDDING_MODEL`: `gemini-embedding-2`
-   - `EMBEDDING_DIMENSIONS`: `768`
-   - `LLM_API_KEY`: `<your-gemini-api-key>`
-   - `FEEDBACK_WEBHOOK_URL`: `https://script.google.com/macros/s/<DEPLOYMENT_ID>/exec`
-   - `FEEDBACK_WEBHOOK_TOKEN`: `<your-shared-secret-token>`
-   - `MAX_DOCUMENTS_PER_WORKSPACE`: `50`
-   - `MAX_CHUNKS_PER_WORKSPACE`: `1000`
-   - `SEARCH_CACHE_ENABLED`: `true`
-   - `SEARCH_CACHE_MAX_ENTRIES`: `256`
-   - `SEARCH_CACHE_TTL_SECONDS`: `300`
-   - `EMBEDDING_CACHE_ENABLED`: `true`
-   - `EMBEDDING_CACHE_MAX_ENTRIES`: `512`
-   - `EMBEDDING_CACHE_TTL_SECONDS`: `3600`
-   - `RETRIEVAL_EXECUTOR_WORKERS`: `4`
-   - `EMBEDDING_TIMEOUT_SECONDS`: `10.0`
-   - `QDRANT_TIMEOUT_SECONDS`: `10.0`
-   - `LLM_TIMEOUT_SECONDS`: `30.0`
-7. Deploy the service. Note your Render URL (e.g. `https://kip-api.onrender.com`). Verify `https://kip-api.onrender.com/health` returns `{"status":"healthy"}`.
+[Download and verify the pinned BGE model and tokenizer](../evaluation/LOCAL_EMBEDDINGS.md#optional-local-embedding-benchmark), then install the optional CPU packages `onnxruntime` and `tokenizers`. Use the server settings below with the downloaded assets:
 
-### Step 4: Deploy Frontend to Streamlit Community Cloud
-1. Sign up at [share.streamlit.io](https://share.streamlit.io).
-2. Click **Create app**.
-3. Select the repository, branch `main`, and main file path: `frontend/app.py`.
-4. In Advanced Settings, add the environment variable:
-   ```text
-   KIP_API_BASE_URL = "https://kip-api.onrender.com"
-   ```
-5. Deploy. Streamlit will use the repository's root `.streamlit/config.toml` and `requirements.txt`.
+```dotenv
+EMBEDDING_PROVIDER=local_onnx
+EMBEDDING_MODEL=BAAI/bge-small-en-v1.5
+EMBEDDING_DIMENSIONS=384
+EMBEDDING_LOCAL_MODEL_DIRECTORY=./.data/models/bge-small-en-v1.5
+EMBEDDING_LOCAL_CPU_THREADS=2
+EMBEDDING_CACHE_REVISION=c5ac6c397e27c80e0229ec647987f2e553fc0ba9
+```
 
----
+This switch is deployment-wide. Keep a backup and choose a distinct collection when changing providers, model revisions, or dimensions. Configure the new provider and collection, restart and reindex each workspace from its retained sources with the workspace's own credentials. Check searches against the new collection before retiring an earlier one. Records with unavailable original sources cannot be reindexed from the UI alone.
 
-## 6. Verification and Smoke Testing
+For a compatible published generation with missing SQLite passages or outlines, use the authenticated [derived-index rebuild route](API-Reference.md#documents-and-persistent-ingestion). It reconstructs from published passages without submitting an embedding request. A missing generation or incomplete vector payload requires normal reindexing or the original file.
 
-Once all components are deployed:
-1. **Health Probe:**
-   ```bash
-   curl -s https://kip-api.onrender.com/health
-   # Expected: {"status":"healthy"}
-   ```
-2. **Frontend Availability:**
-   - Navigate to your Streamlit Community Cloud URL.
-   - Confirm the "Welcome to KIP" banner, workspace connection bar, and zero initial error toasts.
-3. **Workspace Ingestion & Qdrant Verification:**
-   - Click "Create New Workspace" or use the default.
-   - Upload a sample Markdown or PDF file.
-   - Verify indexing succeeds and appears in the Document Inventory with chunk count.
-   - Run a query and inspect the answer and provenance attribution card.
-4. **Feedback Persistence Verification:**
-   - Submit a test feedback entry ("Great retrieval speed").
-   - Confirm success toast in Streamlit and verify a new row appears in the linked Google Sheet.
+## PDF OCR and extraction
+
+Place `pdftoppm` (Poppler), `tesseract` and the appropriate trained language data on the server before enabling OCR on an upload. The batch API defaults to ordinary embedded-text extraction. A scanned PDF requiring OCR reports an actionable extraction issue when binaries or text are unavailable. OCR preserves page references, runs under bounded extraction, and depends on scan quality and installed languages. PDF unlock material is supplied only for authorized files and used transiently.
+
+## Container and hosting
+
+`docker build -f docker/Dockerfile -t kip:2.0.0 .` describes the multi-stage Node/Python build. The image serves the built React bundle under Uvicorn, defaults to the cloud profile, and listens on `PORT` or 8000. Provide credentials through the runtime environment, use HTTPS and persistent writable storage for SQLite, retained sources and any local vectors, and keep local provisioning disabled on shared installations. The free-tier blueprint uses Qdrant and Gemini. Free Render instances can sleep, and their local storage does not survive replacement. Use [current status](CURRENT_STATUS.md) for the scope of verified deployment checks.
+
+`GET /health` measures liveness, and `GET /ready` reports application-level readiness. Workspace recovery, a synthetic upload and an evidence-producing query are separate application checks.
+
+## Legacy Streamlit client
+
+For existing workflows, install development dependencies, set `KIP_API_BASE_URL` to your backend origin and run `python -m streamlit run frontend/app.py`. Set the backend URL in Streamlit's hosting configuration when deploying that client separately. Mainline v2.0 functionality is in React. [Historical v1.3 deployment guide](https://github.com/ArnavLegends/knowledge-intelligence-platform/blob/61c38f1/docs/deployment.md)

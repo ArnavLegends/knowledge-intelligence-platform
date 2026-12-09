@@ -27,7 +27,7 @@ from fastapi import Depends
 
 from app.core.config import Settings
 from app.core.config import settings as default_settings
-from app.core.exceptions import RetrievalError
+from app.core.exceptions import EmbeddingRateLimitError, RetrievalError
 from app.core.workspace import get_workspace_id
 from app.services.cache.search_cache import SearchCache, get_default_search_cache
 from app.services.embeddings.models import EmbeddingInput, EmbeddingRequest
@@ -83,10 +83,15 @@ class RetrievalService:
             emb_req = EmbeddingRequest(
                 inputs=[EmbeddingInput(source_id="query", text=query_text_to_embed)],
                 model=self._settings.embedding_model,
+                workspace_id=query.workspace_id,
             )
             embeddings = self._embedding_service.embed_texts(emb_req)
+        except EmbeddingRateLimitError:
+            raise
         except Exception as e:
-            raise RetrievalError(f"Failed to embed query: {e}") from e
+            raise RetrievalError(
+                "The search query could not be embedded. Try again shortly."
+            ) from e
         embed_ms = (time.perf_counter() - t_embed) * 1000
 
         if not embeddings or not embeddings[0].vector:
@@ -97,7 +102,12 @@ class RetrievalService:
         # 2. Search the vector store with mandatory workspace filter
         #    Check search cache first.
         t_search = time.perf_counter()
-        collection = self._settings.qdrant_collection
+        from app.services.vector_store.manager import configured_collection_name
+
+        collection = configured_collection_name(self._settings)
+        index_key = self._vector_store_service.index_cache_key(query.workspace_id)
+        if isinstance(index_key, str) and index_key:
+            collection += f":{index_key}"
 
         cached_results = self._search_cache.get(
             workspace_id=query.workspace_id,
@@ -134,7 +144,9 @@ class RetrievalService:
                 filters=query.filters,
             )
         except Exception as e:
-            raise RetrievalError(f"Vector store search failed: {e}") from e
+            raise RetrievalError(
+                "Document search is temporarily unavailable. Try again shortly."
+            ) from e
 
         search_ms = (time.perf_counter() - t_search) * 1000
 
@@ -216,7 +228,7 @@ class RetrievalService:
         retrieved_chunks = []
         for res in results:
             chunk_ws = res.metadata.get("workspace_id")
-            if chunk_ws is not None and chunk_ws != workspace_id:
+            if chunk_ws != workspace_id:
                 logger.warning(
                     "Security invariant violation: discarded cross-tenant chunk in %s",
                     workspace_id[:8],

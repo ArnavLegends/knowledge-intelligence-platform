@@ -47,6 +47,10 @@ class VectorStoreProvider(ABC):
     def list_documents(self, workspace_id: str = "default") -> list[dict[str, Any]]:
         """List documents and metadata belonging to workspace_id."""
 
+    def document_vector_ids(self, document_id: str, workspace_id: str) -> list[str]:
+        """List logical IDs for the document's vectors in the workspace."""
+        raise NotImplementedError
+
     @abstractmethod
     def search(
         self,
@@ -56,5 +60,6 @@ class VectorStoreProvider(ABC):
         threshold: float | None = None,
         document_id: str | None = None,
         filters: dict[str, Any] | None = None,
+        visibility: tuple[list[str], list[str]] | None = None,
     ) -> list[VectorSearchResult]:
         """Perform similarity search scoped strictly to workspace_id."""

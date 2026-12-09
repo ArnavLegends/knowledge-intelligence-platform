@@ -1,379 +1,212 @@
 # Knowledge Intelligence Platform (KIP)
 
-> A modular AI Knowledge Intelligence Platform for Retrieval-Augmented Generation (RAG) with multi-tenant cloud storage, reproducible evaluation, and free-tier cloud deployment.
+**Retrieve. Reason. Verify. Deliver.**
 
-[![Python Version](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Version: 1.3.0](https://img.shields.io/badge/version-1.3.0-green.svg)](https://github.com/ArnavLegends/knowledge-intelligence-platform)
-[![CI](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml)
+![KIP v2.0.0](https://img.shields.io/badge/KIP-2.0.0-145a7b)
+[![MIT license](https://img.shields.io/badge/License-MIT-247a48)](LICENSE)
+[![CI](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml/badge.svg?branch=release%2Fkip-v2.0)](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab)
+![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178c6)
 
----
+KIP is a workspace-scoped application for asking questions about documents, assessing a library, tracing answers to evidence, and calculating results from datasets. Its primary client is a React application backed by FastAPI, SQLite, retained source files, and a Chroma or Qdrant vector index.
 
-## 1. Overview
+[![KIP overview with indexed documents and knowledge activity](docs/assets/release/overview.webp)](docs/DEMO_GUIDE.md#screenshots)
 
-The **Knowledge Intelligence Platform (KIP)** is a robust, production-oriented knowledge assistant capable of retrieving, understanding, and synthesizing information from uploaded documents.
+| Explore | Build and verify |
+| --- | --- |
+| [What KIP does](#what-kip-does) | [Quickstart](#quickstart) |
+| [Architecture](#architecture) | [Configuration and deployment](#configuration-and-deployment) |
+| [Application screens](#application-screens) | [Research and evaluation](#research-and-evaluation) |
+| [Limits and maintenance](#limits-and-maintenance) | [Documentation](#documentation) |
 
-Designed with modern AI engineering practices, KIP implements a complete FastAPI-based Retrieval-Augmented Generation (RAG) backend engine, a Streamlit frontend, and a multi-tenant vector storage architecture supporting both local development and free-tier cloud deployments.
+## What KIP does
 
-The `/rag/answer` endpoint grounds every response in retrieved passages with explicit provenance tracking back to original source documents and chunk ranks. When questions cannot be answered from the uploaded knowledge base, KIP declines honestly rather than hallucinating answers. The separate `/api/v1/llm/generate` endpoint provides direct LLM generation and bypasses document retrieval.
+A search engine can retrieve good passages while missing most of the documents relevant to a comparison. A chat interface can make that discrepancy hard to see. KIP records which documents were available, selected, covered, represented in synthesis, and cited. For spreadsheet questions it also records the operations and data used to calculate the answer.
 
-### Quick Navigation
-| Question / Goal | Location |
-|---|---|
-| **What does KIP do & what is implemented?** | [Implemented Capabilities (v1.3 Reality)](#implemented-capabilities-v13-reality) & [CURRENT_STATUS.md](docs/CURRENT_STATUS.md) |
-| **How do I run KIP locally?** | [Quick Start & Local Development](#13-quick-start--local-development) (`git clone` → `pip install` → `.env` → `run`) |
-| **What empirical evidence backs retrieval claims?** | [v1.2 Research Outcomes](#10-evaluation-harness--benchmark-integrity) & [Research Synthesis](docs/evaluation/v1.2_research_synthesis.md) |
-| **Where are the architecture & REST APIs?** | [High-Level Architecture](#4-high-level-architecture), [REST API Reference](#15-rest-api-reference), [deployment.md](docs/deployment.md) |
-| **Where are the project history & future roadmap?** | [PROJECT_HISTORY.md](docs/PROJECT_HISTORY.md), [Product-Roadmap.md](docs/Product-Roadmap.md), [Research-Roadmap.md](docs/Research-Roadmap.md) |
+KIP started as a retrieval and evidence-grounded generation research project. The v1.x work established reproducible dense retrieval, in-process caching, workspace isolation and provenance. Version 2.0.0 adds persistent conversations and jobs, corpus-level intelligence, reproducible analytics and a React interface. The [release notes](docs/RELEASE_NOTES_V2.0.0.md) record the release state. Stable publication begins the [feature freeze](docs/Maintenance-Policy.md).
 
----
+The first implementation paired a FastAPI retrieval API with a Streamlit client. The v1.2 research cycle applied decision thresholds to retrieval experiments. v1.3 focused on latency and concurrency. v1.4 hardened authentication, tenant isolation and retained document lifecycle. The v2.0 branch made those pieces observable and usable through one interface. [Engineering history](docs/PROJECT_HISTORY.md)
 
-## 2. Current Project Status: v1.3.0 — Performance Engineering & Concurrency Hardening
+| Subsystem | Capabilities |
+| --- | --- |
+| Overview | Current corpus inventory, indexing activity, storage status and entry points to analysis. |
+| Knowledge Chat | Persistent scoped conversations, grounded answers, follow-ups, corpus assessment and ranking, citations and expandable execution coverage. |
+| Agent Studio | Bounded research, comparison, contradiction analysis, evidence briefs, summaries and corpus overview with Quick, Intelligent and Deep profiles. |
+| Document Library | Batch upload, queue and retry controls, explicit OCR, previews, retained versions, replacement, reindexing and confirmed single or bulk deletion. |
+| Data Intelligence | Dataset and sheet inspection, filtering, deterministic aggregation and grouping, trends, charts, calculation records and export. |
+| Settings & System | Authorized workspace switching, recovery, rename and disconnect, with effective capacity, API status and theme settings. |
 
-The repository provides a complete, production-oriented RAG application currently at version **v1.3.0**:
+## Architecture
 
-- **Completed Milestones**:
-  - **v1.1**: Multi-Tenant Cloud Knowledge Layer (bearer tokens, Qdrant Cloud, Render deployment, Google Sheets feedback)
-  - **v1.2**: Retrieval Intelligence Research (5 candidate techniques evaluated across 18-doc pilot and 50-doc/80-case expanded benchmark; dense baseline retained)
-  - **v1.3**: Performance Engineering (in-memory LRU caching, thread-pool offloading, timeout enforcement, structured latency telemetry)
-- **Current Milestone**: [v1.4 Knowledge Workspace & Evidence Trust](docs/Product-Roadmap.md) (Enhanced document operations, error feedback, evidence inspection)
+```mermaid
+flowchart TD
+    Browser["React / TypeScript / Vite"] --> API["FastAPI · workspace authorization"]
+    API --> Jobs["Ingestion: durable queue and checkpoints"]
+    API --> Chat["Chat routing / Agent Studio"]
+    API --> Analytics["Deterministic analytics"]
+    Jobs --> Sources["Retained source files"]
+    Jobs --> SQLite["SQLite: versions, jobs, outlines, passages and conversations"]
+    Jobs --> Embedding["Gemini / OpenAI / local ONNX embeddings"]
+    Embedding --> Vectors["Chroma or Qdrant"]
+    Chat --> SQLite
+    Chat --> Vectors
+    Chat --> Model["Gemini or OpenAI generation"]
+    Analytics --> Sources
+```
 
-### Implemented Capabilities (v1.3 Reality)
-- **Multi-Tenant Workspaces**: Cryptographically secure, bearer-token workspace isolation (`X-KIP-Workspace-ID`). Every document, chunk, and retrieval operation is strictly workspace-scoped.
-- **In-Memory Caching Layer (Zero Infrastructure Cost)**:
-  - Thread-safe generic LRU cache (`LRUCache`) using `collections.OrderedDict` + `threading.RLock`.
-  - `EmbeddingCache`: SHA-256 keyed cache reducing repeated query embedding latency to ~0.01 ms (100% provider call reduction).
-  - `SearchCache`: Multi-tenant, TTL-backed vector search cache with workspace and document eviction hooks triggered during document indexing and deletion.
-- **Async Concurrency & Thread-Pool Offloading**:
-  - `run_blocking` (`app.core.async_executor`): Bounded `ThreadPoolExecutor` offloading blocking embedding, vector store, and LLM calls from FastAPI's async event loop.
-  - Process-level thread pool lifecycle shutdown wired into application `lifespan`.
-- **Timeout Protection & HTTP 504 Mapping**:
-  - Enforced wall-clock timeout budgets on retrieval and RAG endpoints, preventing worker exhaustion from hung upstream API calls.
-- **Production Observability**:
-  - Structured wall-clock performance instrumentation (`embed_ms`, `search_ms`, `total_ms`) and cache hits/misses logged at `INFO` level without logging user queries or PII.
-- **Pluggable Vector Storage**:
-  - **Qdrant Cloud**: Cloud-ready multitenant vector database with payload filtering and deterministic point UUIDs (`uuid5(NAMESPACE_URL, "kip://<workspace_id>/<chunk_id>")`).
-  - **ChromaDB**: In-memory and local persistent vector database for fast development and testing.
-- **Pluggable Embeddings**:
-  - **Google Gemini**: `gemini-embedding-2` with 768 output dimensionality (supports batched chunk processing).
-  - **OpenAI**: `text-embedding-3-small` / `text-embedding-3-large`.
-- **Pluggable LLMs**: Google Gemini (`gemini-2.5-flash`) and OpenAI (`gpt-4o-mini`).
-- **Document Ingestion**: Parsing for Plain Text (`.txt`), Markdown (`.md`, `.markdown`), Portable Document Format (`.pdf`), and Microsoft Word (`.docx`) files with content-hash idempotency.
-- **Deterministic Identity**: SHA-256 content hashing for documents and chunks, ensuring idempotent uploads and stable vector references.
-- **Semantic Retrieval**: Top-k similarity search (configurable 1–20) with distance thresholds and cross-tenant leakage protection.
-- **REST APIs**: Full OpenAPI/Swagger documentation with workspace authentication headers.
-- **Streamlit Frontend**: Multi-tenant UI with workspace creation, token resumption, multi-file upload progress tracking, document listing, grounded Q&A, and citation viewing.
-- **Free-Tier Cloud Deployment**: Streamlit Community Cloud + Render Free FastAPI + Qdrant Free Cloud + Gemini Free Tier (subject to provider quotas and availability).
-- **Public Feedback Pipeline**: Ingests user feedback via `POST /api/v1/feedback` and persists submissions directly to Google Sheets via authenticated HTTPS GET transport to Google Apps Script `doGet()`.
-- **Evaluation Harness & Auditing**: Mechanical evaluation runner (`evaluation/runner.py`) and automated benchmark metric auditor (`evaluation/validate_benchmark_metrics.py`).
+**Ingestion.** The queue checks workspace and disk capacity, retains the file, extracts text with locators, chunks it, and stages vectors. The generation becomes searchable at SQLite publication. The lexical passages and reusable outlines are built from that generation. SQLite-backed job state, leases, quota windows, and checkpoints let retriable work resume after restart. A replacement keeps the prior searchable generation available until publication.
 
-> **Explicit Scope Boundary**: KIP currently focuses on single-step grounded RAG, robust workspace multi-tenancy, and high-efficiency in-process performance. It does **not** currently implement autonomous agent workflows, conversational memory, knowledge graphs, multimodal OCR, React/Next.js frontend, Kubernetes, relational databases (PostgreSQL), or distributed caches (Redis). These capabilities are conditionally positioned on the forward-looking roadmap.
+**Intelligence.** Chat resolves the current workspace inventory, explicit selections and earlier substantive answers before routing. Factual questions retrieve relevant passages. Corpus assessments apply criteria to authorized document outlines and supporting evidence, disclose incomplete coverage and can resume bounded work. Follow-ups reuse valid references and resolve current evidence where relevant. Execution explanations read an earlier run's record. Output constraints such as a two-line format travel alongside the intent.
 
-For a concise summary of the current system, see [CURRENT_STATUS.md](docs/CURRENT_STATUS.md). For the complete commit-by-commit engineering evolution, see [PROJECT_HISTORY.md](docs/PROJECT_HISTORY.md).
+**Evidence.** Dense similarity search is paired with workspace- and generation-scoped lexical passage lookup for exact identifiers. Bounded Agent Studio workflows use structured actions, profiles and an evidence ledger. Citation references are checked against supplied evidence and source locators when available. Comparing a reference with the evidence does not establish that every generated claim is semantically supported. [System architecture](docs/Architecture.md) · [Agent architecture](docs/Agent-Architecture.md)
 
----
+**Analytics.** Data Intelligence reads authorized retained CSV, TSV and XLSX files. It applies typed operations and renders calculated values or charts. The bounded parsed-data cache keys data by source version and worksheet. Eligible files can be analyzed while awaiting embeddings. JSON is supported as a searchable document format.
 
-## 3. Architecture
+**Workspace lifecycle.** The server authenticates access tokens and browser sessions, then scopes metadata, source reads, indexes and history to the resolved workspace. Recovery credentials restore access to the existing workspace. Removing a document changes current evidence eligibility. [Workspace and deletion behavior](docs/Architecture.md#workspace-lifecycle-and-deletion)
 
-KIP follows a modular, layered architecture with strict separation of concerns:
+| Format | Extraction and use |
+| --- | --- |
+| TXT, Markdown | UTF-8 text, including Markdown in linear form. |
+| PDF | Embedded text with page provenance. Optional OCR for scanned pages requires Poppler and Tesseract. Authorized PDF passwords are transient. |
+| DOCX, PPTX | Word text and supported presentation text including selected notes. Embedded media and some layout structures have limited extraction. |
+| CSV, TSV, XLSX | Searchable text and deterministic tabular operations. XLSX reads cached cell values without evaluating formulas. Analytics discloses applicable worksheet, row and column bounds. |
+| JSON | Bounded textual extraction for indexing and retrieval. |
+
+### Technology and repository layout
+
+| Location | Responsibility |
+| --- | --- |
+| [`frontend-web/`](frontend-web) | React, TypeScript, Vite, TanStack Query, Recharts and Mermaid. |
+| [`backend/app/`](backend/app) | FastAPI, Pydantic, SQLite, Chroma and Qdrant, provider adapters, pandas and openpyxl. |
+| [`frontend/`](frontend) | Legacy Streamlit client. |
+| [`tests/`](tests) and [`frontend-web/e2e/`](frontend-web/e2e) | Backend regression and isolated Playwright production-browser scenarios. |
+| [`benchmarks/`](benchmarks), [`research/`](research) and [`paper/`](paper) | Frozen benchmark inputs and results, research records, and unpublished paper material. |
+| [`evaluation/`](evaluation) and [`docs/`](docs) | Auditors and engineering benchmark runners, architecture, operation, and release evidence. |
+
+## Application screens
+
+The Overview above shows indexed documents, workspace totals and recent activity. The other five screens below were captured from the production build against synthetic browser fixtures.
+
+### Knowledge Chat
+
+Trace a factual answer to its source, then ask why the search covered that scope.
+
+![Knowledge Chat with a cited answer and a follow-up](docs/assets/release/chat.webp)
+
+### Agent Studio
+
+Run a bounded workflow on a selected corpus and inspect its report, trace and citation map.
+
+![Agent Studio report covering six synthetic documents](docs/assets/release/agent-studio.webp)
+
+### Data Intelligence
+
+Calculate from retained data and inspect the computed rows and chart.
+
+![Data Intelligence quarterly comparison and chart](docs/assets/release/data-intelligence.webp)
+
+### Document Library
+
+Track ingestion and work with indexed documents, source versions and deletion.
+
+![Document Library processing queue and indexed inventory](docs/assets/release/library.webp)
+
+### Settings & System
+
+Inspect the effective profile and provider configuration. Workspace menus expose access and recovery actions.
+
+![Settings and System in the light theme](docs/assets/release/settings.webp)
+
+[Walkthrough, workspace controls and mobile captures](docs/DEMO_GUIDE.md#screenshots)
+
+## Quickstart
+
+Use Python 3.12 and Node.js 22 for the reference setup. Create a configuration file on a fresh install and keep the existing file on upgrades.
+
+```powershell
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install -e ".[dev]"
+if (-not (Test-Path .env)) { Copy-Item .env.example .env }
+npm ci --prefix frontend-web
+.\scripts\start-dev.ps1
+```
+
+Set the appropriate server-side keys in `.env` before using live generation or remote embeddings. Open the [React development UI](http://127.0.0.1:5173/) and use the [local API reference](http://127.0.0.1:8000/docs) for interactive API schemas. The development UI proxies API calls to FastAPI. The deployment guide gives [same-origin serving and POSIX setup](docs/deployment.md#same-origin-build) and the [legacy Streamlit startup](docs/deployment.md#legacy-streamlit-client).
+
+To choose the extended local profile on Windows, set `$env:DEPLOYMENT_PROFILE = 'local_extended'` before launch or put `DEPLOYMENT_PROFILE=local_extended` in `.env`. The launcher uses the conservative local profile by default.
+
+## Configuration and deployment
+
+| Setting | Fresh local setup |
+| --- | --- |
+| `LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY` | The example selects Gemini with `gemini-3.5-flash-lite` and a blank credential. OpenAI is available with an OpenAI model and key. |
+| `EMBEDDING_PROVIDER`, `EMBEDDING_MODEL`, `EMBEDDING_DIMENSIONS` | The example uses Gemini `gemini-embedding-2` with 768 dimensions. OpenAI and opt-in local CPU ONNX embeddings are supported. Changing embedding spaces requires separate collections and reindexing retained sources. |
+| `VECTOR_STORE_PROVIDER` | Local reference uses persistent Chroma. Qdrant requires a compatible collection and a server URL, plus an API key for authenticated instances. |
+| `WORKSPACE_DB_PATH`, `DOCUMENT_STORAGE_DIR`, `VECTOR_STORE_PERSIST_DIRECTORY` | Preserve the SQLite database, retained sources and local Chroma directory together when moving or backing up a deployment. |
+| `DEPLOYMENT_PROFILE` | `cloud`, `local` or `local_extended`. The backend reports active effective limits. |
+
+| Profile | Upload ceiling | Retained source quota | Documents | Indexed chunks |
+| --- | ---: | ---: | ---: | ---: |
+| Cloud | 10 MiB | 50 MiB | 50 | 5,000 |
+| Local | 100 MiB | 1 GiB | 200 | 20,000 |
+| Local extended | 250 MiB | 10 GiB | 2,000 | 200,000 |
+
+The table lists configured maximums. Uploads can also be limited by retained versions, pending reservations, available disk space, extraction ceilings and administrator overrides. Extended ceilings are only partially exercised in controlled benchmarks.
+
+FastAPI can serve the built React bundle and API from one origin. The Dockerfile and Render blueprint describe a hosted configuration. Render's free local filesystem is ephemeral, including SQLite and source files even when Qdrant is remote. Remote models can rate-limit or become unavailable. Persistent single-host storage is the reference for keeping workspaces through restarts. [Deployment and storage guide](docs/deployment.md)
+
+## Research and evaluation
+
+The original question was whether a dense embedding search could better discriminate among related technical documents without sacrificing interactive latency or multi-concept retrieval. The experiments used frozen corpora and labeled queries, changed one treatment at a time, and recorded reciprocal rank, hits within the first results, category effects and latency. The asymmetric formatting pilot used 18 documents and 25 cases. Both runs achieved **0.9133 MRR**. The expanded control and treatments used 50 documents and 80 cases.
+
+| Expanded dense control | Value |
+| --- | ---: |
+| MRR | 0.7623 |
+| Hit@1 / Hit@3 / Hit@5 | 0.6875 / 0.8375 / 0.8750 |
+| Retrieval P95 | 643 ms |
+
+The expanded study targeted 0.8200 overall MRR, with a P95 latency budget and preserved multi-concept performance. Reranking reached 0.7762 MRR and regressed on latency and multi-concept queries. Broad BM25+dense fusion reached 0.7094 MRR, with the largest losses among paraphrases. Sentence-boundary chunking improved some boundary queries and reduced overall MRR to 0.7471. Context optimization reduced input size and omitted relevant evidence in some cases, for 0.7542 MRR. The dense baseline was retained. Smaller, diagnostic engineering tasks later led to opt-in exact identifier retrieval, durable ingestion and corpus coverage reporting. The independent-corpus protocol remains a draft without results. The paper material is unpublished. [Frozen baseline](benchmarks/kip_v1_2_expanded_baseline_20261014_112147.json) · [Research synthesis](docs/evaluation/v1.2_research_synthesis.md) · [Paper records](paper/README.md)
+
+Current engineering measurements use different workloads. A synthetic SQLite text index retrieved all 11 tested identifiers over 200,000 passages. On the 20-document scripted corpus fixture, ready outlines increased unique citation coverage from 6 to 20 and eliminated 6 per-document vector calls. Measured time on that fixture rose from 1.85 to 2.89 ms. These measurements concern lookup and orchestration. [Benchmark conditions and limitations](docs/Benchmarking.md)
+
+### Latest local acceptance
+
+**552 backend tests** and **six production Chrome scenarios** passed. Ruff lint and format, frontend typecheck, lint and build, and the seven-artifact historical audit also passed. The browser suite exercised real FastAPI, SQLite, Chroma and the built React bundle with deterministic providers. One separate live Gemini ranking represented six synthetic documents and returned two starred lines with two citations. The isolated Windows launcher reported the extended profile through the Vite proxy. [Acceptance and publication status](docs/CURRENT_STATUS.md)
+
+Run deterministic verification from the repository root with your virtual environment's Python:
 
 ```text
-User / Browser
-      │
-      ▼
-Streamlit Frontend (frontend/app.py)
-      │
-      │ HTTPS (X-KIP-Workspace-ID Header)
-      ▼
-FastAPI Backend (backend/app/main.py)
-      ├── Async Executor Pool (ThreadPoolExecutor + Wall-Clock Timeouts)
-      ├── In-Memory Caching Layer (EmbeddingCache + SearchCache)
-      ├── Document Ingestion & Parsers (TXT, MD, PDF, DOCX)
-      ├── Chunking Service (FixedSizeChunker + SHA-256 Chunk IDs)
-      ├── Embedding Service (Gemini / OpenAI Provider Adapters)
-      ├── Vector Store Service (Qdrant Cloud / ChromaDB)
-      ├── Retrieval Service (Top-K Semantic Search + Payload Filter)
-      ├── Context Builder (Deterministic Prompt Assembly)
-      ├── LLM Service (Gemini / OpenAI Gateway)
-      └── Feedback Service (Authenticated GET Transport)
-            │
-            ▼
-      Google Apps Script (doGet) → Google Sheet
+python -m ruff check .
+python -m ruff format --check .
+python -m pytest -q
+python -m evaluation.validate_benchmark_metrics
+npm run typecheck --prefix frontend-web
+npm run lint --prefix frontend-web
+npm run build --prefix frontend-web
+cd frontend-web
+npx playwright install chromium
+npm run test:e2e
 ```
 
-For complete architectural specifications, see [Architecture.md](docs/Architecture.md).
-
----
-
-## 4. Supported Document Formats
-
-KIP extracts text via an extensible `ParserRegistry` pattern:
-- **Plain Text (`.txt`)**: Decoded directly via UTF-8.
-- **Markdown (`.md`, `.markdown`)**: Decoded via UTF-8. Formatting is preserved as linear text.
-- **PDF (`.pdf`)**: Extracted page-by-page via `pypdf`. Extracts embedded text layers.
-- **Word (`.docx`)**: Extracted paragraph-by-paragraph via `python-docx`.
-
----
-
-## 5. Retrieval & RAG Flow
-
-1. **Ingestion & Indexing**:
-   - Upload file → Check SHA-256 hash against workspace index.
-   - If previously indexed, return existing metadata (`chunks_indexed=0`).
-   - If new, segment text into chunks, generate embeddings, and store in vector storage scoped to the caller's workspace.
-2. **Query & Retrieval**:
-   - User submits a question with a Top-K preference (1–20).
-   - Backend generates query embedding and queries the vector store with a strict `workspace_id == requested_workspace_id` payload filter.
-3. **Context Assembly & Response Generation**:
-   - Retrieved chunks are assembled into a structured prompt delimited from system instructions.
-   - If no chunks pass retrieval thresholds, KIP returns an explicit empty-context fallback message.
-   - When context exists, the LLM generates a grounded answer with ranked source citations.
-
----
-
-## 6. LLM & Embedding Providers
-
-KIP uses a provider abstraction layer to isolate third-party vendor SDKs:
-
-| Provider | LLM Model | Embedding Model | Output Dimensions | Typical Use Case |
-|---|---|---|---|---|
-| **Google Gemini** | `gemini-2.5-flash` | `gemini-embedding-2` | 768 | Production zero-cost deployment |
-| **OpenAI** | `gpt-4o-mini` | `text-embedding-3-small` | 1536 / 768 | High-throughput / OpenAI workloads |
-
-Switching providers is purely configuration-driven via `LLM_PROVIDER` and `EMBEDDING_PROVIDER` environment variables.
-
----
-
-## 7. Vector Storage: ChromaDB vs. Qdrant
-
-KIP incorporates dual vector store support:
-- **ChromaDB** (`VECTOR_STORE_PROVIDER=chroma`):
-  - Used for local development and automated testing.
-  - Test suites execute against an in-memory Chroma instance (`tests/conftest.py`), ensuring fast, isolated, disk-clean test runs.
-- **Qdrant Cloud** (`VECTOR_STORE_PROVIDER=qdrant`):
-  - Used for cloud deployments (Render).
-  - Uses a single shared collection (`knowledge_base`) with indexed payload filtering by `workspace_id`.
-  - Deterministic UUID5 point IDs (`uuid5(NAMESPACE_URL, "kip://<workspace_id>/<chunk_id>")`) guarantee point stability across server restarts.
-
----
-
-## 8. Multi-Workspace Behavior
-
-- **Workspace Token**: Every session is scoped by a high-entropy URL-safe token (e.g., generated via `secrets.token_urlsafe(32)`).
-- **Mandatory Header**: All knowledge operations require `X-KIP-Workspace-ID: <token>`.
-- **Tenant Isolation**: Document listings, indexing, retrieval, and RAG answers are strictly isolated to the caller's workspace. Cross-workspace data leakage is blocked at both API dependency and vector query filter layers.
-- **Workspace Limits**: Free-tier safeguards enforce `MAX_DOCUMENTS_PER_WORKSPACE=50` and `MAX_CHUNKS_PER_WORKSPACE=1000`.
-
----
-
-## 9. Deterministic Document & Chunk Identity
-
-To guarantee idempotency and avoid duplicate vector generation:
-- **Document ID**: `sha256(raw_file_content).hexdigest()`. Re-uploading identical file bytes produces the identical document ID.
-- **Chunk ID**: `sha256(f"{doc_id}:{chunk_index}".encode()).hexdigest()`. Chunk identifiers remain immutable across indexing runs.
-- **Qdrant Point ID**: `uuid5(NAMESPACE_URL, f"kip://{workspace_id}/{chunk_id}")`. Guarantees point uniqueness per workspace.
-
----
-
-## 10. Evaluation Framework
-
-KIP includes a deterministic evaluation harness and automated metric validation:
-- **Runner**: `evaluation/runner.py` executes benchmark cases against retrieval and generation pipelines.
-- **Auditor**: `evaluation/validate_benchmark_metrics.py` validates benchmark artifact integrity and ensures zero metric calculation drift across releases.
-- **Benchmark Corpora**:
-  - `benchmarks/corpus_v1_2/` & `benchmarks/corpus_v1_2_expanded/`: 50 documents (including adversarial distractors) and 80 labelled cases across six query categories.
-- **Frozen Dense Baseline**: Evaluated live on Gemini `gemini-embedding-2` + Qdrant (`benchmarks/kip_v1_2_expanded_baseline_20261014_112147.json`):
-  - MRR: **0.7623** | Hit@1: **0.6875** | Hit@3: **0.8375** | Hit@5: **0.8750**
-- **v1.2 Research Outcomes**: Across five evaluated candidate techniques in the v1.2 research cycle, none satisfied preregistered adoption criteria over the dense control baseline:
-  - *Input Formatting Pilot* (18 documents, 25 labelled cases): Evaluated asymmetric prompt prefixes; yielded a neutral ranking outcome (MRR 0.9133, net change 0.0000).
-  - *Expanded Benchmark Treatments* (50 documents, 80 labelled cases): Cross-encoder reranking, hybrid BM25+dense retrieval, sentence-boundary chunking, and context optimization were evaluated against the frozen dense baseline (MRR 0.7623, Hit@1 0.6875, Hit@3 0.8375, Hit@5 0.8750) and rejected under documented criteria. Dense whole-document retrieval is retained as the production standard.
-
----
-
-## 11. Streamlit Frontend
-
-The user interface (`frontend/app.py`) provides:
-- **Workspace Management**: Generate a new workspace token or reconnect to an existing workspace.
-- **Multi-File Uploads**: Upload multiple TXT, MD, PDF, or DOCX files with individual status badges.
-- **Indexed Document Library**: Displays all documents indexed in the active workspace with chunk counts and media types.
-- **Grounded Q&A**: Natural language question input with Top-K slider (1–20), rendering generated answers and cited sources.
-- **Cold-Start Resilience**: Automatically detects Render free-tier sleep cycles and presents user-friendly status indicators while the container spins up.
-- **Community Feedback**: In-app feedback box forwarding submissions to the feedback pipeline.
-
----
-
-## 12. Deployment Architecture
-
-KIP is architected for zero-cost ($0 / ₹0) operation leveraging available provider free tiers:
-
-```text
-Streamlit Community Cloud (frontend/app.py)
-        │ HTTPS (KIP_API_BASE_URL)
-        ▼
-FastAPI on Render Free Tier (backend/app/main.py)
-        ├── Qdrant Cloud Free Tier (knowledge_base collection)
-        ├── Google Gemini API Free Tier (gemini-2.5-flash / gemini-embedding-2)
-        └── Authenticated HTTPS GET ──> Google Apps Script (doGet) ──> Google Sheet
-```
-
-> **Free-Tier Operational Context**: KIP's cloud deployment runs entirely on free-tier allocations (Render Free FastAPI, Streamlit Community Cloud, Qdrant Cloud Free, Google Gemini Free Tier, and Google Apps Script). Operation is zero-cost within these tiers, subject to provider quotas, rate limits, sleep/cold-start behavior (e.g., Render 15-minute spin-down), and upstream provider pricing changes.
-
-For step-by-step instructions, see [deployment.md](docs/deployment.md).
-
----
-
-## 13. Quick Start & Local Development
-
-### Prerequisites
-- Python 3.11+
-- Virtual environment (`venv`)
-
-### Installation
-
-```bash
-git clone https://github.com/ArnavLegends/knowledge-intelligence-platform.git
-cd knowledge-intelligence-platform
-
-# Install dependencies (development mode)
-pip install -e ".[dev]"
-```
-
-### Configuration
-Copy `.env.example` to `.env`:
-```bash
-cp .env.example .env
-```
-For local offline testing, default values work without third-party credentials. For live LLM or Qdrant usage, populate the respective API keys in `.env`.
-
-### Running the Services
-
-1. **FastAPI Backend**:
-```bash
-PYTHONPATH=backend uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-API docs available at: `http://127.0.0.1:8000/docs`
-
-2. **Streamlit Frontend**:
-```bash
-streamlit run frontend/app.py
-```
-UI available at: `http://localhost:8501`
-
----
-
-## 14. Testing and Code Quality
-
-The automated test suite runs offline and deterministically without cloud credentials:
-
-- **Tests**: `pytest` (current suite: **397 passed** tests, 100% pass rate)
-- **Coverage**: `pytest --cov=backend/app --cov-report=term-missing`
-- **Linting**: `ruff check .`
-- **Formatting**: `ruff format --check .`
-
----
-
-## 15. API Quick Reference
-
-All endpoints are versioned under `/api/v1` (except root health endpoints):
-
-| Method | Path | Workspace Required? | Description |
-|---|---|:---:|---|
-| `GET` | `/health` | No | Operational health/liveness check. |
-| `GET` | `/ready` | No | Application readiness check. |
-| `POST` | `/api/v1/documents` | **Yes** (`X-KIP-Workspace-ID`) | Upload and index a document (`multipart/form-data`). |
-| `GET` | `/api/v1/documents` | **Yes** (`X-KIP-Workspace-ID`) | List documents and chunk counts in the workspace. |
-| `POST` | `/api/v1/retrieval/search` | **Yes** (`X-KIP-Workspace-ID`) | Perform semantic similarity search over workspace chunks (thread-offloaded). |
-| `POST` | `/api/v1/rag/answer` | **Yes** (`X-KIP-Workspace-ID`) | Ask a question and generate a grounded RAG response with citations (thread-offloaded). |
-| `POST` | `/api/v1/llm/generate` | No | Direct prompt invocation bypassing retrieval. |
-| `POST` | `/api/v1/feedback` | Optional | Submit user feedback (max 30 words). |
-
-Detailed schemas and error responses are documented in [API-Reference.md](docs/API-Reference.md).
-
----
-
-## 16. Public Testing Guide
-
-KIP is designed for interactive testing via deployed Streamlit instances or locally via `streamlit run frontend/app.py` (see [Quick Start](#13-quick-start--local-development)). When testing an active instance:
-
-1. Upload one or more TXT, Markdown, PDF, or DOCX files.
-2. Ask a question about the uploaded documents.
-3. Try a cross-document question (spanning multiple files).
-4. Try a question whose answer is **not** in the documents — KIP should say so.
-5. Check whether the returned answer is supported by the cited sources.
-
-**What helps us most:**
-- Incorrect or unsupported answers
-- Irrelevant retrieved chunks
-- Cross-document mistakes
-- Unexpected errors or slow behavior
-- UX confusion or improvement ideas
-
-Use the **"Help Improve KIP"** feedback box in the app to report anything you notice.
-
-### Feedback Configuration (`FEEDBACK_WEBHOOK_URL` & `FEEDBACK_WEBHOOK_TOKEN`)
-
-The feedback endpoint (`POST /api/v1/feedback`) forwards submissions to an external Google Apps Script web app so that feedback is **not** stored on the ephemeral Render filesystem.
-
-```text
-POST /api/v1/feedback (Client)
-        ↓
-FastAPI validates category, non-empty message, ≤ 30 words
-        ↓
-HTTPS GET with query params (?token=...&category=...&message=...)
-        ↓
-Google Apps Script doGet() appends row to Google Sheet
-```
-
-*Historical Note*: Earlier v1.1 development used an external POST webhook. During production deployment to Google Apps Script, free web apps returned HTTP 404 before reaching `doPost()`. The transport was transitioned in commit `ce1c42a` to an authenticated HTTPS `GET` query-parameter transport dispatched to `doGet()`.
-
-| Variable | Description |
-|---|---|
-| `FEEDBACK_WEBHOOK_URL` | HTTPS URL for the deployed Google Apps Script `/exec` endpoint (`doGet` handler). |
-| `FEEDBACK_WEBHOOK_TOKEN` | Shared secret token matching the `WEBHOOK_TOKEN` constant in Apps Script. Backend-only; never exposed to frontend code. |
-
-Set these in your Render environment variables or in `.env` for local testing. Leave blank to disable (submissions will return a 503 with a clear message).
-
----
-
-## 17. Current Limitations & Operational Boundaries
-
-1. **No OCR for Scanned PDFs**: `PDFParser` extracts embedded text layers via `pypdf`. Scanned documents without OCR text layers yield empty text.
-2. **Unstructured Document Formatting**: Markdown tables and DOCX headers are parsed as plain linear text.
-3. **Bearer Token Multi-Tenancy**: Tenant isolation relies on high-entropy bearer tokens; full RBAC and OAuth authentication are not yet implemented.
-4. **Free-Tier Cold Starts**: On the Render Free tier, the backend spins down after 15 minutes of inactivity; waking up may require 30–50 seconds.
-5. **Provider Quotas**: Gemini Free Tier rate limits can impact rapid, continuous requests.
-6. **Workload & Scale Validation Boundary**: While in-memory LRU caching and thread-pool executor offloading (`max_workers=4`) prevent event loop blocking, realistic multi-tenant concurrency and saturation testing remain intentionally scheduled for the 50–60% development checkpoint (v1.7). A bounded thread count does not constitute demonstrated enterprise-scale queueing.
-
----
-
-## 18. Research & Roadmap Direction
-
-KIP is engineered as an empirical AI systems platform. The **v1.2** research cycle systematically evaluated candidate techniques across a 25-case pilot and the frozen 50-document, 80-case expanded benchmark:
-- Negative and neutral findings were preserved; dense whole-document retrieval remains the production baseline.
-- Next research milestones focus on **v1.5 Retrieval Generalization** (testing dense retrieval on an independent second corpus) and **v1.6 Evidence-Grounded Workflows** (multi-document comparison).
-- Future capabilities (memory, tool-use, agents, knowledge graphs) are strictly conditional and require demonstrated value over deterministic orchestration.
-
-For full research strategy details, see [Research-Roadmap.md](docs/Research-Roadmap.md) and [Product-Roadmap.md](docs/Product-Roadmap.md).
-
----
-
-## 19. Documentation Index
-
-- [CURRENT_STATUS.md](docs/CURRENT_STATUS.md) — Canonical current-state reference (v1.3.0)
-- [PROJECT_HISTORY.md](docs/PROJECT_HISTORY.md) — Complete chronological engineering history across all completed milestones
-- [Product-Roadmap.md](docs/Product-Roadmap.md) — Forward-looking product roadmap (v1.4 proposed / next)
-- [Changelog.md](docs/Changelog.md) — Release notes and milestone summaries
-- [Architecture.md](docs/Architecture.md) — System architecture, caching model, executor offloading, and dataflow
-- [API-Reference.md](docs/API-Reference.md) — Complete OpenAPI REST endpoint reference and schemas
-- [deployment.md](docs/deployment.md) — Comprehensive guide for Streamlit Cloud + Render + Qdrant + Apps Script
-- [Research-Roadmap.md](docs/Research-Roadmap.md) — AI systems research agenda, experiment lifecycle, and v1.2 findings
-- [Benchmarking.md](docs/Benchmarking.md) — Benchmarking methodology, metric definitions, and baseline records
-- [Development-Workflow.md](docs/Development-Workflow.md) — Engineering conventions, Git workflows, and testing rules
-- [Vision.md](docs/Vision.md) — Strategic long-term mission and core values
-- [SRS.md](docs/SRS.md) — Software Requirements Specification
-
----
-
-## License
-
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
+The browser suite uses the production frontend and an isolated backend with scripted provider fixtures. See [current status](docs/CURRENT_STATUS.md) for acceptance and optional-provider evidence.
+
+## Limits and maintenance
+
+- Remote generation depends on credentials, quotas and provider availability. Local ONNX can remove the remote embedding dependency, and has a measured English retrieval advantage over its own multilingual results on the small labeled comparison.
+- Reference validation verifies linkage to supplied evidence. Human review remains appropriate for claim accuracy and subjective assessments.
+- OCR accuracy depends on the page and the installed language. Extraction and analytics enforce bounds. Spreadsheet formulas are never executed.
+- SQLite, in-process workers and caches target a bounded single-host deployment. Full extended-scale vector ingestion, representative concurrent workloads and generalization to an independent retrieval corpus remain open.
+- The final Docker check had no running daemon. Workspace disconnect and administrator revocation preserve data. Whole-workspace purge is outside this release.
+- Post-release maintenance covers security, provider compatibility, critical bugs, dependencies, reproducibility and documentation. [Maintenance policy](docs/Maintenance-Policy.md)
+
+## Documentation
+
+| Topic | Documents |
+| --- | --- |
+| Status and decisions | [Current status](docs/CURRENT_STATUS.md) · [Implementation tracker](docs/IMPLEMENTATION_TRACKER.md) · [Release notes](docs/RELEASE_NOTES_V2.0.0.md) · [Engineering history](docs/PROJECT_HISTORY.md) · [Changelog](docs/Changelog.md) |
+| Architecture | [System](docs/Architecture.md) · [Agent execution](docs/Agent-Architecture.md) · [Frontend](docs/Frontend-Architecture.md) · [Requirements](docs/SRS.md) |
+| Operation | [API reference](docs/API-Reference.md) · [Deployment](docs/deployment.md) · [Demo guide](docs/DEMO_GUIDE.md) |
+| Evidence | [Technical case study](docs/Technical-Case-Study.md) · [Benchmarks](docs/Benchmarking.md) · [Research program](docs/Research-Roadmap.md) |
+| Maintenance | [Vision](docs/Vision.md) · [Maintenance policy](docs/Maintenance-Policy.md) · [Release checklist](docs/Final-Release-Plan.md) |
+
+Maintained by **Arnav Bhatt**. KIP is available under the [MIT License](LICENSE).

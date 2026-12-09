@@ -4,6 +4,7 @@ from openai import OpenAI
 
 from app.core.exceptions import LLMProviderError
 from app.core.logging import get_logger
+from app.core.provider_errors import provider_error
 from app.services.llm.base import LLMProvider
 from app.services.llm.models import LLMRequest, LLMResponse, LLMUsage
 
@@ -13,11 +14,21 @@ logger = get_logger("app.services.llm.providers.openai")
 class OpenAIProvider(LLMProvider):
     """Invokes OpenAI chat completions and returns normalized results."""
 
-    def __init__(self, api_key: str, model: str, client: object | None = None) -> None:
+    def __init__(
+        self,
+        api_key: str,
+        model: str,
+        client: object | None = None,
+        timeout_seconds: float = 30.0,
+    ) -> None:
         if not api_key and client is None:
             raise LLMProviderError("LLM API key is not configured.")
         self._model = model
-        self._client = client or OpenAI(api_key=api_key)
+        self._client = client or OpenAI(
+            api_key=api_key,
+            timeout=timeout_seconds,
+            max_retries=1,
+        )
 
     @property
     def name(self) -> str:
@@ -30,15 +41,20 @@ class OpenAIProvider(LLMProvider):
             completion = self._client.chat.completions.create(**payload)
         except LLMProviderError:
             raise
-        except Exception:
-            logger.exception("OpenAI provider request failed")
-            raise LLMProviderError("Language model provider request failed.") from None
+        except Exception as exc:
+            logger.warning("OpenAI provider request failed (%s)", type(exc).__name__)
+            raise provider_error(exc) from None
 
         if not completion.choices:
             raise LLMProviderError("Language model provider returned no choices.")
 
         choice = completion.choices[0]
         content = getattr(choice.message, "content", None) or ""
+        if getattr(choice, "finish_reason", None) == "content_filter":
+            raise LLMProviderError(
+                "The model could not return a response under its content policy.",
+                code="provider_safety_restriction",
+            )
 
         usage = None
         if completion.usage is not None:

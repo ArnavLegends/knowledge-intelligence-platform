@@ -1,368 +1,101 @@
-# API Reference
+# KIP v2.0.0 API reference
 
-**Document Version:** 3.0
-**Project Version:** v1.3.0
-**Status:** Active / Production
+FastAPI serves the interactive schema at [`/docs`](http://127.0.0.1:8000/docs) and JSON at [`/openapi.json`](http://127.0.0.1:8000/openapi.json). Paths in the tables are relative to `/api/v1` unless shown with a leading version or identified as health endpoints.
 
----
+## Workspaces and browser access
 
-## Overview
+Workspace data requests require `X-KIP-Workspace-ID` and an authorized credential. API clients use `X-KIP-Workspace-Token` or `Authorization: Bearer <workspace-token>`. A same-origin browser can use an already authorized `kip_browser_session` HTTP-only cookie and still sends the workspace ID. The ID is an identifier with 8–128 letters, digits, hyphens or underscores. Administrative calls use `X-KIP-Admin-Key` or an administrative bearer key.
 
-This document describes the REST API endpoints currently implemented in the Knowledge Intelligence Platform backend.
+| Method and path | Request and result |
+| --- | --- |
+| `POST /workspaces` | Admin. JSON `{"name":"Sample Library"}`, optional `workspace_id`. Returns metadata and the provisioned token. |
+| `POST /workspaces/local` | Same provision payload. Enabled by configuration for eligible loopback deployments and requests. Grants browser access when provisioned. |
+| `GET /workspaces` | Admin list of registered workspaces. |
+| `POST /workspaces/{workspace_id}/revoke` | Admin revokes access. Workspace data is retained. |
+| `GET /workspaces/session` | Returns the current browser's accessible workspaces. |
+| `POST /workspaces/session` | Connects the browser to the workspace in the authenticated headers. |
+| `PATCH /workspaces/session` | Updates the selected workspace's label with JSON `{"name":"New label"}`. |
+| `DELETE /workspaces/session` | Disconnects the browser from the authenticated workspace, returning 204. |
+| `POST /workspaces/recovery` | Returns authorized recovery JSON containing `workspace_id`, `name` and `token`. Keep the file confidential. |
+| `GET /workspaces/history/{kind}` | Lists legacy or report history with `kind` of `chat` or `agent`. |
+| `PUT /workspaces/history/{kind}/{entry_id}` | Stores the JSON history entry. Returns 204. |
 
-The API is versioned under `/api/v1`. Interactive API documentation is also available at:
-- **Swagger UI**: `http://localhost:8000/docs`
-- **ReDoc**: `http://localhost:8000/redoc`
+## Conversations
 
-> **Multi-Tenancy Workspace Header:** All workspace-scoped endpoints (`/documents`, `/retrieval/search`, `/rag/answer`) accept an optional header:
-> `X-KIP-Workspace-ID: <token>`
-> When omitted, requests default to the `"default"` workspace. When provided, data ingestion, vector querying, and document inventories are strictly isolated to that workspace token.
+| Method and path | Request and result |
+| --- | --- |
+| `GET /conversations` | Full entries with optional `offset`. |
+| `GET /conversations/summaries` | Compact summary page. `limit` 1–50, default 25, and `offset` default 0. |
+| `POST /conversations/summaries` | Same pagination plus JSON `{"search":"library plan"}`. Pages return `conversations` and `next_offset`. |
+| `POST /conversations` | Creates with a `title` of up to 120 characters. Returns 201 and the conversation. |
+| `GET /conversations/{conversation_id}` | Restores a conversation and its saved turns. |
+| `PATCH /conversations/{conversation_id}` | Renames the conversation with `{"title":"New title"}`. |
+| `DELETE /conversations/{conversation_id}` | Deletes the thread and returns 204. |
+| `POST /conversations/{conversation_id}/turns` | Adds or replaces a turn and returns the updated conversation. Supports JSON and SSE. |
+| `POST /conversations/{conversation_id}/turns/{turn_id}/feedback` | Stores structured feedback with `category` and optional `comment`, returning the updated conversation. |
 
-> **Provider Keys:** Endpoints backed by embedding generation or LLM generation (`/retrieval/search`, `/rag/answer`, `/llm/generate`) require a valid `LLM_API_KEY` (for Google Gemini or OpenAI) to be configured. The test suite mocks or bypasses these providers appropriately.
-
----
-
-## Health Endpoints
-
-### `GET /health`
-
-Returns a simple health status for operational monitoring.
-
-**Response:**
-```json
-{
-  "status": "healthy"
-}
-```
-
----
-
-### `GET /ready`
-
-Returns application-level readiness to serve requests.
-
-**Response:**
-```json
-{
-  "status": "ready"
-}
-```
-
----
-
-## Document Ingestion & Inventory
-
-### `POST /api/v1/documents`
-
-Ingest an uploaded file, extract text, chunk content, generate embeddings, and index into the active workspace's vector collection. Ingestion automatically invalidates the workspace search cache to ensure fresh query results.
-
-**Headers:**
-- `X-KIP-Workspace-ID` (optional, string): The workspace token to scope the document to.
-
-**Request:** `multipart/form-data`
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `file` | File | The file to upload. Supported formats: `.txt`, `.md`, `.pdf`, `.docx`. |
-
-> **Idempotency Note:** Document upload is idempotent based on exact file content (SHA-256) scoped to the workspace. If the exact same file content is uploaded multiple times to the same workspace, the API returns the existing document metadata with `chunks_indexed=0`, preventing duplicate vectors.
-
-**Response:** `200 OK`
+A turn request uses `message` (1–4,000 characters), optional `document_ids`, `profile` (`quick`, `intelligent` or `deep`), and optional `replace_turn_id`. Replacing a turn regenerates from the preceding history. Omitted or null `document_ids` selects the live corpus. An explicit list restricts scope to its surviving authorized documents, and an empty list leaves an empty scope.
 
 ```json
-{
-  "id": "uuid-string",
-  "filename": "quarterly_report.pdf",
-  "media_type": "application/pdf",
-  "text": "The full extracted text content of the document...",
-  "metadata": {},
-  "source": "quarterly_report.pdf",
-  "ingested_at": "2026-10-08T12:00:00"
-}
+{"message":"Which two documents best explain the maintenance plan?","profile":"intelligent"}
 ```
 
-**Error Responses:**
+Use `Accept: text/event-stream` for progress phases. Each `progress` event holds a `phase` such as `classifying` or `collecting_evidence`, and a `complete` event carries the saved conversation. A stream error can carry a sanitized `status` and `message` after HTTP headers have been sent. Keepalive comments support periods without new phase events. Browser abort cooperates with the worker and cannot necessarily halt a provider's active request.
 
-| Status | Condition |
-|--------|-----------|
-| `400` | Empty file, unsupported file format, or parsing error |
-| `413` | File exceeds `MAX_UPLOAD_BYTES` (2 MB) or workspace exceeds `MAX_DOCUMENTS_PER_WORKSPACE` / `MAX_CHUNKS_PER_WORKSPACE` |
-| `422` | Missing required `file` multipart field |
+## Documents and persistent ingestion
 
----
+| Method and path | Request and result |
+| --- | --- |
+| `POST /documents` | Synchronous multipart upload with `file`. Returns the document response and indexed chunk count. |
+| `GET /documents` | Authorized inventory array. `limit` 1–200, default 100. Supports `offset`, `search` and `file_type`. |
+| `GET /documents/{document_id}/preview` | Authorized preview of the deployed source. |
+| `POST /documents/{document_id}/replace` | Multipart `file` replacement. The current version remains live until successful publication. |
+| `GET /documents/{document_id}/versions` | Lists version metadata for a document. |
+| `POST /documents/{document_id}/reindex` | Rebuilds the searchable index for the current retained source. |
+| `POST /documents/{document_id}/rebuild-derived` | Rebuilds derived passage and outline data from a supported published index. |
+| `POST /workspaces/{workspace_id}/reindex` | Reindexes active documents in the authenticated workspace. The path and authorized workspace must match. |
+| `DELETE /documents/{document_id}` | Deletes the document and its retained versions. The React bulk action calls this route for each selected ID. |
+| `DELETE /documents/{document_id}/versions/{version_id}` | Removes an eligible retained historical version. |
+| `POST /ingestion/batches` | Multipart repeated `files`, optional `ocr` (default false), `ocr_language` (default `eng`) and `include_notes` (default true). Returns 202 with batch status. |
+| `GET /ingestion/batches` | Lists batches. `limit` 1–100, default 10, with `offset` default 0. |
+| `GET /ingestion/batches/{batch_id}` | Reads current per-file state and progress. |
+| `POST /ingestion/batches/{batch_id}/{action}` | `pause`, `resume`, `cancel`, `retry` or `discard`, with optional `{"file_ids":["file-id"]}`. |
+| `POST /ingestion/batches/{batch_id}/files/{file_id}/password` | Supplies `{"password":"<authorized-password>"}` transiently for an eligible PDF job. |
+| `GET /storage/capacity` | Reads effective profile, storage limits and use, quota state and derived index status. |
+| `POST /storage/cleanup` | Removes eligible abandoned temporary or stale derived resources. |
 
-### `GET /api/v1/documents`
+Jobs can move through `queued`, `validating`, `parsing`, `ready_for_analytics`, `awaiting_embeddings`, `embedding` and `indexing`. Pauses include `paused_by_quota`, `paused_by_user`, `retry_scheduled` and `awaiting_authorized_password`. Terminal states include `indexed`, `partially_extracted`, `cancelled` and `failed_permanently`. Poll the batch for progress and the next attempt time. Persistent leases and checkpoints permit continued work at restart.
 
-Retrieve the list of all ingested documents within the requesting workspace.
+## Retrieval, agents and analytics
 
-**Headers:**
-- `X-KIP-Workspace-ID` (optional, string): The workspace token.
+| Method and path | Request and result |
+| --- | --- |
+| `POST /retrieval/search` | `query`, optional `top_k`, `threshold`, `document_id` and `filters`. Returns `{"results":[...]}`. |
+| `POST /rag/answer` | `query`, optional `top_k`, `threshold` and `document_ids`. Returns `answer`, `sources`, timings and execution evidence. |
+| `POST /agents/run` | `task`, optional `mode`, `profile`, `document_ids`, `summary_style`, `analytics_only` and `max_steps`. Returns an agent report, evidence, trace and coverage. |
+| `GET /analytics/datasets` | Lists eligible datasets using `limit` 1–200, default 100, and `offset`. |
+| `POST /analytics/run` | Typed dataset operation with `document_id`, `operation` and operation-specific columns, filters or sheet. Returns calculated values, row scope and warnings. |
+| `POST /llm/generate` | Administrator-only when enabled. Accepts `messages` containing `role` and `content`, plus optional generation settings. |
 
-**Response:** `200 OK`
+Agent modes include `agentic_research`, `multi_doc_comparison`, `contradiction_analysis`, `evidence_brief`, `document_summary`, `document_assessment`, `corpus_overview` and `factual_qa`. Agent profiles are `quick`, `intelligent` and `deep_research`. A typical structured calculation uses an eligible CSV, TSV or XLSX dataset.
 
 ```json
-{
-  "documents": [
-    {
-      "id": "doc-uuid-1",
-      "filename": "quarterly_report.pdf",
-      "media_type": "application/pdf",
-      "chunk_count": 14,
-      "size_bytes": 1048576,
-      "ingested_at": "2026-10-08T12:00:00"
-    }
-  ],
-  "total_documents": 1,
-  "total_chunks": 14,
-  "workspace_id": "ws-token"
-}
+{"document_id":"sample-dataset-id","operation":"aggregate","column":"revenue","op":"sum"}
 ```
 
----
+Analytics operations also include `inspect`, `describe`, `group_by`, `correlation`, `filter`, `period_comparison`, `top_n`, `duplicates` and `quality`. A response includes a `calculation_id`, row count and scope, values, result rows and warnings. A valid evidence reference identifies supplied evidence and still warrants checking the claim itself.
 
-## Retrieval
+## Feedback, capabilities and health
 
-### `POST /api/v1/retrieval/search`
+| Method and path | Behavior |
+| --- | --- |
+| `POST /feedback` | Optional external feedback. JSON `category` and `message` of at most 30 words, plus optional public `workspace_id`. Categories include `Bug`, `Incorrect Answer`, `Retrieval`, `UX`, `Performance`, `Improvement Idea` and `Other`. |
+| `GET /capabilities` | Public safe settings summary with application version, active profile, supported formats and provider and limit identifiers. |
+| `GET /health` (root) | Health response `{"status":"healthy"}`. |
+| `GET /ready` (root) | Application readiness `{"status":"ready"}` with optional local launcher identity. |
 
-Perform a semantic similarity search against the indexed knowledge base within the requesting workspace. Utilizes in-memory search caching and thread-pool offloaded execution.
+## Error handling
 
-**Headers:**
-- `X-KIP-Workspace-ID` (optional, string): The workspace token.
+Invalid inputs or identifiers can produce 400 or 422. Missing or invalid workspace credentials produce 401 or 403. An unavailable resource produces 404. Conflicting writes can produce 409, limits can produce 413 and provider quotas can produce 429 with `Retry-After` when known. Provider, saturation and timeout paths can return 502, 503 or 504. The application error handlers return an `error` object with `code` and `message`. FastAPI request validation can return `detail`. Use the status and code to decide whether to retry or repair the request.
 
-**Request Body (`application/json`):**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `query` | `string` | ✅ Yes | The search query. |
-| `top_k` | `integer` | No | Max results to return (1–100). Defaults to `RETRIEVAL_DEFAULT_TOP_K` (default: 5). |
-| `threshold` | `float` | No | Maximum distance threshold (0.0–2.0) to filter results. Defaults to `RETRIEVAL_DEFAULT_THRESHOLD` (default: none). |
-| `document_id` | `string` | No | Optional document ID to restrict search scope to a single document. |
-| `filters` | `object` | No | Optional metadata key-value filters. |
-
-**Example Request:**
-```json
-{
-  "query": "What is retrieval-augmented generation?",
-  "top_k": 3,
-  "document_id": "doc-uuid-1"
-}
-```
-
-**Response:** `200 OK`
-
-```json
-{
-  "results": [
-    {
-      "id": "chunk-uuid",
-      "document_id": "doc-uuid",
-      "text": "Retrieval-Augmented Generation is...",
-      "score": 0.12,
-      "metadata": {}
-    }
-  ]
-}
-```
-
-**Error Responses:**
-
-| Status | Condition |
-|--------|-----------|
-| `422` | Missing required `query` field or validation error |
-| `504` | Retrieval timed out (`EMBEDDING_TIMEOUT_SECONDS` or `QDRANT_TIMEOUT_SECONDS` exceeded) |
-
----
-
-## RAG Generation
-
-### `POST /api/v1/rag/answer`
-
-Generate a grounded answer using retrieved knowledge from the knowledge base within the requesting workspace.
-
-**Headers:**
-- `X-KIP-Workspace-ID` (optional, string): The workspace token.
-
-**Request Body (`application/json`):**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `query` | `string` | ✅ Yes | The question to answer. |
-| `top_k` | `integer` | No | Max context chunks to retrieve. Defaults to `RETRIEVAL_DEFAULT_TOP_K` (default: 5). |
-| `threshold` | `float` | No | Retrieval distance threshold. Defaults to `RETRIEVAL_DEFAULT_THRESHOLD` (default: none). |
-
-**Example Request:**
-```json
-{
-  "query": "What is retrieval-augmented generation?",
-  "top_k": 5
-}
-```
-
-**Response:** `200 OK`
-
-```json
-{
-  "answer": "Retrieval-Augmented Generation (RAG) is a technique that...",
-  "sources": [
-    {
-      "chunk_id": "chunk-uuid",
-      "document_id": "doc-uuid",
-      "text": "The source text used as context...",
-      "rank": 1,
-      "score": 0.12,
-      "metadata": {}
-    }
-  ]
-}
-```
-
-If no relevant context is found in the knowledge base, the `answer` field will contain the configured empty-context message and `sources` will be an empty list.
-
-**Error Responses:**
-
-| Status | Condition |
-|--------|-----------|
-| `422` | Missing required `query` field |
-| `502` | Downstream LLM provider failure |
-| `504` | Retrieval or generation timed out (`LLM_TIMEOUT_SECONDS`, `EMBEDDING_TIMEOUT_SECONDS`, or `QDRANT_TIMEOUT_SECONDS` exceeded) |
-
----
-
-## User Feedback
-
-### `POST /api/v1/feedback`
-
-Submit user feedback regarding generated answers, system usability, or bug reports.
-
-**Request Body (`application/json`):**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `category` | `string` | ✅ Yes | One of: `"helpful"`, `"incorrect"`, `"unclear"`, `"bug"`, `"suggestion"`. |
-| `message` | `string` | ✅ Yes | Feedback message. Maximum length: 30 words. |
-| `workspace_id` | `string` | No | Associated workspace token (defaults to `"anonymous"` or active workspace). |
-
-**Example Request:**
-```json
-{
-  "category": "helpful",
-  "message": "Answer was concise and accurately cited section 3.",
-  "workspace_id": "demo-workspace-token"
-}
-```
-
-**Response:** `200 OK`
-
-```json
-{
-  "status": "received",
-  "persisted": true,
-  "category": "helpful",
-  "timestamp": "2026-10-08T12:00:00Z"
-}
-```
-
-> **Transport Architecture:** The backend validates feedback against schema constraints (including 30-word limit). When `FEEDBACK_WEBHOOK_URL` is configured, the backend dispatches an authenticated HTTPS GET request with query parameters (`token`, `category`, `message`, `workspace_id`, `timestamp`) to Google Apps Script (`doGet`), which appends the row to Google Sheets. If the webhook is not configured or offline, feedback is safely logged and `persisted: false` is returned.
-
-**Error Responses:**
-
-| Status | Condition |
-|--------|-----------|
-| `422` | Invalid category or message exceeding 30 words |
-
----
-
-## LLM Generation
-
-### `POST /api/v1/llm/generate`
-
-Send a multi-turn chat request directly to the configured language model.
-
-> This is a low-level endpoint that bypasses retrieval. Use `/api/v1/rag/answer` for knowledge-base-grounded responses.
-
-**Request Body (`application/json`):**
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `messages` | `array[Message]` | ✅ Yes | At least one message. |
-| `model` | `string` | No | Override the configured default model. |
-| `temperature` | `float` | No | Generation temperature (0.0–2.0). |
-| `max_output_tokens` | `integer` | No | Maximum tokens to generate (≥1). |
-
-**Message Object:**
-
-| Field | Type | Values |
-|-------|------|--------|
-| `role` | `string` | `"system"`, `"user"`, `"assistant"` |
-| `content` | `string` | Non-empty, non-blank string |
-
-**Example Request:**
-```json
-{
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": "Explain RAG in one sentence."}
-  ],
-  "temperature": 0.7
-}
-```
-
-**Response:** `200 OK`
-
-```json
-{
-  "content": "RAG is a technique that retrieves relevant documents...",
-  "model": "gemini-2.5-flash",
-  "provider": "gemini",
-  "usage": {
-    "prompt_tokens": 42,
-    "completion_tokens": 30,
-    "total_tokens": 72
-  },
-  "finish_reason": "stop"
-}
-```
-
-**Error Responses:**
-
-| Status | Condition |
-|--------|-----------|
-| `422` | Validation failure (empty messages, blank content, out-of-range temperature, etc.) |
-| `502` | Downstream LLM provider failure |
-
----
-
-## Configuration Reference
-
-Key configuration values that affect API behavior are set via environment variables (see `.env.example`):
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `LLM_PROVIDER` | `gemini` | LLM provider: `gemini` or `openai` |
-| `LLM_MODEL` | `gemini-2.5-flash` | Default LLM model (`gemini-2.5-flash`, `gpt-4o-mini`) |
-| `LLM_API_KEY` | — | API key for Gemini or OpenAI (required for live execution) |
-| `EMBEDDING_PROVIDER` | `gemini` | Embedding provider: `gemini` or `openai` |
-| `EMBEDDING_MODEL` | `gemini-embedding-2` | Default embedding model (`gemini-embedding-2` / `text-embedding-004`, `text-embedding-3-small`) |
-| `EMBEDDING_DIMENSIONS` | `768` | Dimension size of embedding vectors (`768` for Gemini, `1536` for OpenAI) |
-| `VECTOR_STORE_PROVIDER` | `qdrant` | Vector store backend: `qdrant` or `chroma` |
-| `QDRANT_URL` | — | Cluster URL for Qdrant Cloud |
-| `QDRANT_API_KEY` | — | API key for Qdrant Cloud |
-| `QDRANT_COLLECTION` | `knowledge_base` | Qdrant collection name |
-| `VECTOR_STORE_PERSIST_DIRECTORY` | `./.chroma_data` | Where ChromaDB persists data (when provider is `chroma`) |
-| `RETRIEVAL_DEFAULT_TOP_K` | `5` | Default number of results for retrieval |
-| `RETRIEVAL_DEFAULT_THRESHOLD` | — | Default similarity threshold |
-| `MAX_UPLOAD_BYTES` | `2097152` (2 MB) | Maximum upload file size |
-| `MAX_DOCUMENTS_PER_WORKSPACE` | `50` | Maximum indexed documents per workspace |
-| `MAX_CHUNKS_PER_WORKSPACE` | `1000` | Maximum indexed chunks per workspace |
-| `FEEDBACK_WEBHOOK_URL` | — | Google Apps Script Web App URL (`/exec`) for feedback persistence |
-| `FEEDBACK_WEBHOOK_TOKEN` | — | Shared secret token for authenticating feedback webhook GET requests |
-| `SEARCH_CACHE_ENABLED` | `true` | Enable in-memory LRU search caching |
-| `SEARCH_CACHE_MAX_ENTRIES` | `256` | Maximum entries in search cache |
-| `SEARCH_CACHE_TTL_SECONDS` | `300` | Search cache time-to-live in seconds |
-| `EMBEDDING_CACHE_ENABLED` | `true` | Enable in-memory LRU embedding caching |
-| `EMBEDDING_CACHE_MAX_ENTRIES` | `512` | Maximum entries in embedding cache |
-| `EMBEDDING_CACHE_TTL_SECONDS` | `3600` | Embedding cache time-to-live in seconds |
-| `RETRIEVAL_EXECUTOR_WORKERS` | `4` | Thread pool worker count for blocking retrieval and embedding tasks |
-| `EMBEDDING_TIMEOUT_SECONDS` | `10.0` | Timeout in seconds for embedding generation |
-| `QDRANT_TIMEOUT_SECONDS` | `10.0` | Timeout in seconds for Qdrant vector operations |
-| `LLM_TIMEOUT_SECONDS` | `30.0` | Timeout in seconds for LLM generation |
+See the [deployment guide](deployment.md#provider-and-application-settings) for configuration, optional OCR binaries and index migration.

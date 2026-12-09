@@ -1,5 +1,7 @@
 """Application exception hierarchy and FastAPI exception handlers."""
 
+import math
+
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -21,11 +23,13 @@ class AppException(Exception):
         *,
         code: str | None = None,
         status_code: int | None = None,
+        retry_after_seconds: float | None = None,
     ) -> None:
         super().__init__(message)
         self.message = message
         self.code = code if code is not None else self.code
         self.status_code = status_code if status_code is not None else self.status_code
+        self.retry_after_seconds = retry_after_seconds
 
 
 class BadRequestError(AppException):
@@ -55,9 +59,11 @@ class LLMProviderError(AppException):
     status_code = 503
 
     def __init__(
-        self, message: str = "Language model provider request failed."
+        self,
+        message: str = "Language model provider request failed.",
+        **details,
     ) -> None:
-        super().__init__(message)
+        super().__init__(message, **details)
 
 
 class DocumentValidationError(AppException):
@@ -106,8 +112,10 @@ class EmbeddingProviderError(AppException):
     code = "embedding_provider_error"
     status_code = 503
 
-    def __init__(self, message: str = "Embedding provider request failed.") -> None:
-        super().__init__(message)
+    def __init__(
+        self, message: str = "Embedding provider request failed.", **details
+    ) -> None:
+        super().__init__(message, **details)
 
 
 class VectorStoreError(AppException):
@@ -136,8 +144,37 @@ class RAGError(AppException):
     code = "rag_error"
     status_code = 500
 
-    def __init__(self, message: str = "RAG operation failed.") -> None:
-        super().__init__(message)
+    def __init__(self, message: str = "RAG operation failed.", **details) -> None:
+        super().__init__(message, **details)
+
+
+class LLMRateLimitError(LLMProviderError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+
+class RAGRateLimitError(RAGError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+
+class EmbeddingRateLimitError(EmbeddingProviderError):
+    code = "provider_rate_limited"
+    status_code = 429
+
+    def __init__(
+        self,
+        message: str = "The embedding rate limit was reached. Retry shortly.",
+        *,
+        retry_after_seconds: float | None = None,
+        daily: bool = False,
+    ) -> None:
+        AppException.__init__(
+            self,
+            message,
+            code="provider_daily_quota" if daily else None,
+            retry_after_seconds=retry_after_seconds,
+        )
 
 
 def error_payload(code: str, message: str) -> dict[str, dict[str, str]]:
@@ -150,6 +187,9 @@ async def app_exception_handler(request: Request, exc: AppException) -> JSONResp
     return JSONResponse(
         status_code=exc.status_code,
         content=error_payload(exc.code, exc.message),
+        headers={"Retry-After": str(math.ceil(exc.retry_after_seconds))}
+        if exc.retry_after_seconds is not None
+        else None,
     )
 
 
@@ -182,7 +222,9 @@ async def http_exception_handler(
 
 async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
     """Log unexpected errors and return a generic 500 response."""
-    logger.exception("Unhandled exception")
+    logger.exception(
+        "Unhandled request failure (%s)", type(exc).__name__, exc_info=False
+    )
     return JSONResponse(
         status_code=500,
         content=error_payload("internal_error", "An unexpected error occurred."),

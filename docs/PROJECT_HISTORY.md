@@ -2,11 +2,23 @@
 
 ## Purpose
 
-This document provides a durable, chronological engineering history of the Knowledge Intelligence Platform (KIP) from initial inception through v1.3.0.
+This document traces the early engineering decisions in detail and summarizes the transition from v1.3 to the local v2.0.0 release candidate.
 
 It serves as the definitive historical record of architectural decisions, implementation milestones, bug fixes, deployment evolutions, and validation records.
 
 Unlike [Product-Roadmap.md](Product-Roadmap.md) (which is forward-looking) and [Changelog.md](Changelog.md) (which summarizes releases for developers and users), this document traces the detailed engineering journey and technical rationale behind each evolutionary phase.
+
+## From v1.3 to the v2.0 release candidate
+
+| Milestone | Engineering decision |
+| --- | --- |
+| v1.3, 397-test checkpoint | Keep the v1.2 dense retrieval baseline and improve runtime behavior with bounded offloading and in-process caches. Streamlit was the primary UI. |
+| v1.4 baseline, `cdf3067`, 457 tests | Put workspace authentication, source lifecycle and benchmark integrity ahead of new retrieval strategies. |
+| v2.0 product acceptance, 483 tests | Keep FastAPI and add a React client that makes sources, workspaces, versions, agent workflows and analytic results visible. |
+| v2.0 intelligence milestone, 529 tests | Introduce durable intake and quotas, generation-scoped outlines and lexical passages, and independent analytics. Evaluate specific workloads separately from the frozen retrieval study. |
+| v2.0 stabilization, 552 tests | Exercise natural-language ranking, scope changes, safe deletion and browser workspace controls. Record local acceptance and the limits of provider and load evidence. |
+
+The v2.0 lexical lookup was introduced for targeted identifier matching. Broad BM25 and dense fusion remains a rejected treatment in the frozen v1.2 research. [Historical findings](Benchmarking.md#frozen-retrieval-research) · [Release closure](IMPLEMENTATION_TRACKER.md#release-closure)
 
 ---
 

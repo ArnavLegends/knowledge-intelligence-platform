@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
@@ -31,8 +32,17 @@ logger = logging.getLogger(__name__)
 
 # ------------------------------------------------------------------ #
 # Process-level executor — created once, reused across all requests.  #
+# Single-process coordination only; no distributed guarantees.       #
 # ------------------------------------------------------------------ #
 _executor: ThreadPoolExecutor | None = None
+_DEFAULT_MAX_IN_FLIGHT = 16
+_admission_sem: threading.BoundedSemaphore = threading.BoundedSemaphore(
+    _DEFAULT_MAX_IN_FLIGHT
+)
+
+
+class ExecutorOverloadedError(Exception):
+    """Raised when the bounded executor admission queue is saturated."""
 
 
 def _get_executor(max_workers: int = 4) -> ThreadPoolExecutor:
@@ -51,6 +61,12 @@ def set_executor(executor: ThreadPoolExecutor | None) -> None:
     """Replace the process-level executor (for testing)."""
     global _executor  # noqa: PLW0603
     _executor = executor
+
+
+def set_max_in_flight(limit: int) -> None:
+    """Configure the bounded admission limit (primarily for testing)."""
+    global _admission_sem  # noqa: PLW0603
+    _admission_sem = threading.BoundedSemaphore(max(1, limit))
 
 
 def shutdown_executor(wait: bool = False) -> None:
@@ -91,12 +107,29 @@ async def run_blocking(
     asyncio.TimeoutError
         If the operation exceeds ``timeout``.
     """
+    if threading.current_thread().name.startswith("kip-blocking"):
+        raise RuntimeError(
+            "Nested run_blocking() call inside executor worker thread is not allowed."
+        )
+
+    admission = _admission_sem
+    if not admission.acquire(blocking=False):
+        raise ExecutorOverloadedError(
+            "Server busy: blocking I/O admission capacity exhausted."
+        )
+
     loop = asyncio.get_running_loop()
     executor = _get_executor(max_workers=max_workers)
 
-    future = loop.run_in_executor(executor, fn, *args)
+    try:
+        future = loop.run_in_executor(executor, fn, *args)
+    except Exception:
+        admission.release()
+        raise
+
+    future.add_done_callback(lambda _f: admission.release())
 
     if timeout is not None:
         return await asyncio.wait_for(asyncio.shield(future), timeout=timeout)
 
-    return await future
+    return await asyncio.shield(future)

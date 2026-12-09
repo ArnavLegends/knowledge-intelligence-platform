@@ -5,6 +5,7 @@ from google.genai import types
 
 from app.core.exceptions import LLMProviderError
 from app.core.logging import get_logger
+from app.core.provider_errors import provider_error
 from app.services.llm.base import LLMProvider
 from app.services.llm.models import LLMRequest, LLMResponse, LLMUsage
 
@@ -31,7 +32,10 @@ class GeminiProvider(LLMProvider):
             self._client = client
         else:
             http_opts = types.HttpOptions(
-                timeout=int(timeout_seconds * 1000)  # SDK expects milliseconds
+                timeout=int(timeout_seconds * 1000),
+                retry_options=types.HttpRetryOptions(
+                    attempts=2, http_status_codes=[503]
+                ),
             )
             self._client = genai.Client(api_key=api_key, http_options=http_opts)
 
@@ -50,50 +54,8 @@ class GeminiProvider(LLMProvider):
                 config=config,
             )
         except Exception as exc:
-            logger.exception("Gemini provider request failed: %s", exc)
-            exc_str = str(exc).lower()
-            code_attr = getattr(exc, "code", None)
-
-            # Check for rate limit / quota exhaustion
-            if (
-                code_attr == 429
-                or "429" in exc_str
-                or "resource_exhausted" in exc_str
-                or "quota" in exc_str
-                or "rate limit" in exc_str
-            ):
-                raise LLMProviderError(
-                    "Language model provider quota or rate limit exceeded. "
-                    "Please wait a moment and try again."
-                ) from None
-
-            # Check for context length / request size constraints
-            if (
-                "context length" in exc_str
-                or ("token" in exc_str and "exceed" in exc_str)
-                or "request payload size" in exc_str
-                or "too large" in exc_str
-            ):
-                raise LLMProviderError(
-                    "Language model provider request rejected due to request "
-                    "size or context constraints."
-                ) from None
-
-            # Check for temporary service unavailability / timeout
-            if (
-                code_attr in (503, 504)
-                or "503" in exc_str
-                or "504" in exc_str
-                or "unavailable" in exc_str
-                or "deadline_exceeded" in exc_str
-                or "timeout" in exc_str
-            ):
-                raise LLMProviderError(
-                    "Language model provider is temporarily unavailable or timed "
-                    "out. Please try again shortly."
-                ) from None
-
-            raise LLMProviderError("Language model provider request failed.") from None
+            logger.warning("Gemini provider request failed (%s)", type(exc).__name__)
+            raise provider_error(exc) from None
 
         try:
             content = response.text or ""
@@ -113,6 +75,18 @@ class GeminiProvider(LLMProvider):
         finish_reason = None
         if response.candidates and response.candidates[0].finish_reason:
             finish_reason = str(response.candidates[0].finish_reason.name)
+        feedback = getattr(response, "prompt_feedback", None)
+        if (finish_reason or "").upper() in {
+            "SAFETY",
+            "RECITATION",
+            "PROHIBITED_CONTENT",
+            "BLOCKLIST",
+            "SPII",
+        } or (not content and getattr(feedback, "block_reason", None)):
+            raise LLMProviderError(
+                "The model could not return a response under its content policy.",
+                code="provider_safety_restriction",
+            )
 
         return LLMResponse(
             content=content,

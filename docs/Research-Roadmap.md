@@ -2,7 +2,9 @@
 
 **Document Version:** 3.0
 **Project Version:** v1.3.0
-**Status:** Active — v1.3 Completed / Future Research Governed
+**Status:** Historical research roadmap from the v1.3 milestone.
+
+The hypotheses and proposed experiments below record the original research agenda. The [benchmarking guide](Benchmarking.md) records measured outcomes and retention decisions. The [maintenance policy](Maintenance-Policy.md) governs follow-up experiments after v2.0.
 
 ---
 

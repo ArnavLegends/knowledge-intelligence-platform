@@ -7,21 +7,23 @@ that no real LLM or embedding provider is ever instantiated.
 """
 
 import hashlib
+from io import BytesIO
 
 import pytest
+from fastapi import UploadFile
+from starlette.datastructures import Headers
 
 from app.api.v1.documents import upload_document
 from app.services.documents.service import DocumentIngestionService
 
 
-class MockUploadFile:
+class MockUploadFile(UploadFile):
     def __init__(self, filename: str, content: bytes, content_type: str = "text/plain"):
-        self.filename = filename
-        self._content = content
-        self.content_type = content_type
-
-    async def read(self):
-        return self._content
+        super().__init__(
+            BytesIO(content),
+            filename=filename,
+            headers=Headers({"Content-Type": content_type}),
+        )
 
 
 @pytest.mark.anyio

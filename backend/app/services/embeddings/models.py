@@ -1,6 +1,6 @@
 """Normalized embedding request and response models."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -18,6 +18,8 @@ class EmbeddingRequest(BaseModel):
 
     model: str | None = None
     inputs: list[EmbeddingInput] = Field(min_length=1)
+    workspace_id: str | None = None
+    purpose: Literal["query", "document"] = "query"
 
     @field_validator("model")
     @classmethod

@@ -1,10 +1,10 @@
 services:
   - type: web
     name: kip-api
-    runtime: python
+    runtime: docker
     plan: free
-    buildCommand: pip install -e .
-    startCommand: PYTHONPATH=backend uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    dockerfilePath: ./docker/Dockerfile
+    healthCheckPath: /ready
     envVars:
       - key: ENVIRONMENT
         value: production
@@ -23,7 +23,7 @@ services:
       - key: EMBEDDING_PROVIDER
         value: gemini
       - key: LLM_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.5-flash-lite
       - key: EMBEDDING_MODEL
         value: gemini-embedding-2
       - key: EMBEDDING_DIMENSIONS
@@ -33,4 +33,6 @@ services:
       - key: QDRANT_API_KEY
         sync: false
       - key: LLM_API_KEY
+        sync: false
+      - key: ADMIN_API_KEY
         sync: false
