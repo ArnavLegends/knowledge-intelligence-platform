@@ -77,7 +77,7 @@ Jobs can move through `queued`, `validating`, `parsing`, `ready_for_analytics`, 
 | `POST /analytics/run` | Typed dataset operation with `document_id`, `operation` and operation-specific columns, filters or sheet. Returns calculated values, row scope and warnings. |
 | `POST /llm/generate` | Administrator-only when enabled. Accepts `messages` containing `role` and `content`, plus optional generation settings. |
 
-Agent modes include `agentic_research`, `multi_doc_comparison`, `contradiction_analysis`, `evidence_brief`, `document_summary`, `corpus_overview` and `factual_qa`. Agent profiles are `quick`, `intelligent` and `deep_research`. Typical structured calculation:
+Agent modes include `agentic_research`, `multi_doc_comparison`, `contradiction_analysis`, `evidence_brief`, `document_summary`, `document_assessment`, `corpus_overview` and `factual_qa`. Agent profiles are `quick`, `intelligent` and `deep_research`. A typical structured calculation uses an eligible CSV, TSV or XLSX dataset.
 
 ```json
 {"document_id":"sample-dataset-id","operation":"aggregate","column":"revenue","op":"sum"}
@@ -96,6 +96,6 @@ Analytics operations also include `inspect`, `describe`, `group_by`, `correlatio
 
 ## Error handling
 
-Invalid inputs or identifiers can produce 400 or 422. Missing or invalid workspace credentials produce 401 or 403. An unavailable resource produces 404. Conflicting writes can produce 409, limits can produce 413 and provider quotas can produce 429 with `Retry-After` when known. Provider, saturation and timeout paths can return 502, 503 or 504. Structured application errors use an `error` object with `code` and `message`. Framework request validation or HTTP errors use the `detail` field. Use the status and code to decide whether to retry or repair the request.
+Invalid inputs or identifiers can produce 400 or 422. Missing or invalid workspace credentials produce 401 or 403. An unavailable resource produces 404. Conflicting writes can produce 409, limits can produce 413 and provider quotas can produce 429 with `Retry-After` when known. Provider, saturation and timeout paths can return 502, 503 or 504. The application error handlers return an `error` object with `code` and `message`. FastAPI request validation can return `detail`. Use the status and code to decide whether to retry or repair the request.
 
 See the [deployment guide](deployment.md#provider-and-application-settings) for configuration, optional OCR binaries and index migration.

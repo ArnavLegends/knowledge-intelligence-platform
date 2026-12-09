@@ -10,7 +10,7 @@ This document defines the shipped application contract and its verification boun
 | FR-04 Evidence-grounded retrieval | Retrieve scoped passages by dense relevance or targeted lexical matching. Return evidence and truthful coverage. | Labeled retrieval checks, citation validation and scope tests. |
 | FR-05 Conversation continuity | Persist threads and metadata. Reconcile live inventory, previous evidence and explicit selections for new turns. | Conversation regression and production-frontend browser tests. |
 | FR-06 Corpus and agent workflows | Bound execution and report required coverage, evidence and limitations, including resumable incomplete work. | Profile, corpus continuation and agent integration fixtures. |
-| FR-07 Deterministic analytics | Read authorized datasets by version, execute typed calculations without executing formulas, and disclose truncation and data scope. | Numeric regressions, quota-pause fixtures and browser charts. |
+| FR-07 Deterministic analytics | Read authorized CSV, TSV and XLSX datasets by version, execute typed calculations without executing formulas, and disclose truncation and data scope. | Numeric regressions, quota-pause fixtures and browser charts. |
 | FR-08 Operator controls | Report active profile, provider mode and health, and allow workspace disconnect and recovery. | Configuration, startup, browser and capacity tests. |
 | FR-09 Export and feedback | Export supported conversation or report data. Forward optional public feedback only when an external destination is configured. | Export interaction and endpoint validation tests. |
 

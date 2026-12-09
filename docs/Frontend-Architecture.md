@@ -4,7 +4,7 @@ The primary client is React and TypeScript built with Vite, Tailwind styles and 
 
 | Area | Implementation |
 | --- | --- |
-| Application shell, onboarding, settings and workspace menus | [App.tsx](../frontend-web/src/app/App.tsx) and [WorkspaceControls.tsx](../frontend-web/src/components/WorkspaceControls.tsx) |
+| Application shell, onboarding, settings and workspace menus | [App.tsx](../frontend-web/src/app/App.tsx), [WorkspaceControls.tsx](../frontend-web/src/components/WorkspaceControls.tsx), and [WorkspaceMenu.tsx](../frontend-web/src/components/WorkspaceMenu.tsx) |
 | Stable routes and browser history | [navigation.ts](../frontend-web/src/app/navigation.ts) |
 | Product screens | [Overview, Chat, Agent Studio, Data Intelligence and Library](../frontend-web/src/features) |
 | Shared provenance and response rendering | [UI components](../frontend-web/src/components) and [response blocks](../frontend-web/src/components/ResponseBlockRenderer.tsx) |

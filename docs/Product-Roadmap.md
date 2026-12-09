@@ -1,11 +1,13 @@
 # Product Roadmap
 
 **Document Version:** 3.0
-**Project Version:** v1.3.0 (v1.4 Proposed)
-**Status:** Active Forward-Looking Roadmap
+**Planning baseline:** v1.3.0 (v1.4 proposed)
+**Status:** Historical planning record
 **Last Updated:** 2026-10-15
 
 ---
+
+The proposals below describe the earlier roadmap. The v2.0 scope and outstanding limits are recorded in [current status](CURRENT_STATUS.md). The [maintenance policy](Maintenance-Policy.md) supersedes these product proposals after stable publication. Research questions remain documented separately in the [research roadmap](Research-Roadmap.md).
 
 ## Purpose
 

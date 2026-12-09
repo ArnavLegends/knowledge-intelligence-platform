@@ -2,7 +2,7 @@
 
 **Target version** `v2.0.0` · **Release branch** `release/kip-v2.0`
 
-These notes describe the release branch. The [implementation tracker](IMPLEMENTATION_TRACKER.md) records final acceptance and publication.
+These notes describe the locally verified release candidate. The release branch passed 552 backend tests and six production Chrome scenarios. Stable publication is a separate maintainer step. [Acceptance evidence](IMPLEMENTATION_TRACKER.md#release-closure) · [Publication checklist](Final-Release-Plan.md#maintainer-publication)
 
 ## What changed
 

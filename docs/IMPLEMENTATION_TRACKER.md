@@ -2,6 +2,8 @@
 
 Branch `release/kip-v2.0` · Baseline at takeover `6add174` plus the existing R3/R4 working tree. VERIFIED identifies behavior exercised by a current check. IMPLEMENTED identifies code that is present with a remaining verification gap. INCOMPLETE and BLOCKED record outstanding work.
 
+The P and I sections retain the evidence available at their respective checkpoints. Read the [release closure](#release-closure) for later stabilization results and [current status](CURRENT_STATUS.md#release-verification) for the full sequence of test counts.
+
 ## P0 · Correctness, security and reliability
 
 | ID | Requirement | Status | Source and evidence |
@@ -201,11 +203,27 @@ To try BGE, install the pinned model files, set the four local embedding variabl
 | F08 Documentation | README, deployment and migration, API reference, feature and architecture guides, evaluation, demo screenshots, maintenance policy and release notes were reconciled. Frozen research remains intact. |
 | F09 Hygiene and CI | The release uses v2.0.0 consistently. CI includes backend, frontend, production browser tests and the historical auditor. |
 | F10 Local acceptance | 552 backend tests, Ruff lint and format, seven historical benchmark artifacts, frontend typecheck/lint/build and six Chrome scenarios passed. Docker validation was blocked by the missing Linux daemon. |
-| F11 Publication | Verify the release-branch CI and pull request checks on the pushed revisions before integrating or tagging. See the GitHub repository for the actual integration and tag state. |
+| F11 Publication | Maintainer-operated and pending at the local documentation audit. The verified stabilization and original documentation commits are `f7a5394` and `dbc34ca`. The release-branch push, CI, PR integration, annotated tag and release are separate steps. [Publication checklist](Final-Release-Plan.md#maintainer-publication) |
+
+### Intelligence requirements at release
+
+| Earlier requirement | Release evidence and boundary |
+| --- | --- |
+| I01–I03 Routing, threads and coverage | F01–F03 cover reproduced intents, current generations, full-history lookup, scope disclosure and diagnostic follow-ups. Detailed timing for every stage and richer long-history compaction remain open. |
+| I04–I06 Document representations, retrieval and answers | F01–F03 verify prepared corpus selection, bounded coverage and citation references. Semantic claim verification, hierarchical model synthesis and broader relevance calibration remain open. |
+| I07–I12 Intake, quotas, storage and analytics | F04, F07 and F10 verify deletion safety, resumable ingestion, derived-index recovery, independent analytics and effective capacity settings. Local ONNX and OCR have scoped earlier evidence. Full extended vector ingestion and large scanned-file stress remain open. |
+| I13–I16 Agent execution, providers, navigation and UI | F05, F06 and F10 verify bounded workflows, observable status, session and navigation behavior, and desktop/mobile interaction. Active upstream cancellation and a comprehensive accessibility audit remain open. |
+| I17–I20 Performance, isolation and evaluation | F08–F10 verify documented fixture conditions, scoped storage and the final local suite. Representative concurrent load, semantic adjudication and container startup remain unverified. F11 requires separate remote CI. |
 
 One live Gemini call assessed six synthetic documents in approximately 7.91 seconds. All six appeared in the assessment context. The output cited two selected files and contained exactly two starred lines. A follow-up diagnostic read the previous execution record. The run verifies the behavior on that input.
 
 The production browser fixture measured 3.621 seconds for a seven-file ingestion, 1.862 seconds for a 123,393-byte upload, 619 ms for two analytics operations and 211 ms for a scoped answer. The initial JavaScript entry measured 248.17 kB minified and 75.84 kB gzipped. These measurements used deterministic providers. [Final browser captures](DEMO_GUIDE.md#screenshots)
+
+## Final documentation audit
+
+The inventory covers all 67 tracked Markdown files (`git ls-files -- '*.md'`) and the root [configuration template](../.env.example). It includes the flagship README, architecture and requirements, API and deployment, product and research roadmaps, release and maintenance records, directory guides, archived batch and recovery handovers, and evaluation and paper records. The audit compared the release documentation with `main` and cross-checked current claims against OpenAPI, the settings model, dependency manifests, CI and the recorded acceptance evidence.
+
+All relative link and image targets resolved. Chrome rendered the README's Mermaid diagram, and all eight production-build screenshot files were visually inspected. The config template loaded in isolation, the four extended profile limits matched the documented values and all 47 documented path/method combinations matched OpenAPI. The offline auditor recomputed all seven frozen benchmark artifacts with zero discrepancies. The local publication review covered the intended history and the documentation changes. An older evaluation audit already in remote release history contains historical absolute file references that only resolved on its original machine. [Historical audit](evaluation/GATE_0_VERIFICATION_AUDIT.md)
 
 ## Reproduce locally
 

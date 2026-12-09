@@ -16,6 +16,18 @@ The separate asymmetric input-formatting pilot used 18 documents and 25 cases. I
 
 The preregistered work, frozen results, negative findings, and [unpublished paper materials](../paper/README.md) remain in the repository. The [independent-corpus protocol](evaluation/v1.5_generalization_protocol.md) is a draft without recorded results.
 
+### Decision method
+
+The expanded benchmark set an overall MRR target of 0.8200 and checked latency and multi-concept guardrails. Its labeled cases tested terminology, paraphrases, hard negatives, multi-concept questions, boundaries and questions across documents. Scores measure retrieval rank on this corpus. Publication quality, statistical significance and generalization to another corpus are outside that evidence.
+
+- Asymmetric prefixes left pilot MRR unchanged. One improvement was offset by one regression.
+- Cross-encoder reranking improved some boundary cases and Hit@5, but exceeded the recorded +300 ms P95 guardrail and reduced multi-concept MRR below 1.0000.
+- BM25+dense fusion improved some terminology hits while losing ground on paraphrases. Keyword overlap sometimes elevated distractors.
+- Sentence-boundary chunking improved some boundary and terminology results. Its smaller chunks lost context on thematic and hard-negative cases.
+- Context optimization reduced admitted context by about 46% and truncated relevant lower-ranked evidence on three cases.
+
+The current exact-identifier lookup is a product-specific alternative for exact matches. It was evaluated separately from the historical broad fusion experiment.
+
 Run the offline auditor from the root:
 
 ```text
@@ -32,7 +44,7 @@ The runs below characterize specific implementation behavior under controlled co
 | --- | --- | --- |
 | Exact identifier passage index | 2,000 synthetic documents, 200,000 passages, SQLite lexical index, 11 labeled identifier queries | All 11 expected documents found. Index build 40.491 s, 84,111,360 bytes on disk. First lookup 12.126 ms, median for next ten 6.888 ms. |
 | Corpus coverage and continuation | 6/20/48-document deterministic fixtures, per-document vector lookup compared with indexed outlines | Initial unique citation counts changed from 6/6/6 to 6/20/20. Outline-ready paths performed zero per-document vector searches. Continuing the 48-document fixture cited 20 additional distinct documents. |
-| Embedding request reuse | Duplicate-heavy scripted embeddings, cold and warm cache | Ten duplicate-heavy inputs used one outbound batch call cold and zero warm. A separate workspace computes its own embeddings. |
+| Embedding request reuse | 160 duplicate-heavy inputs with a 16-input batch cap and scripted provider | Ten baseline calls, one cold call with reuse, and zero calls with a warm cache. Cache reuse is scoped to a workspace. |
 | Checkpoint recovery | Scripted provider quota interruption and new worker against the same SQLite state | One successful result was reused after restart. One additional call completed the remaining unique input after two pre-interruption calls. |
 | Pending ingestion and analytics | Windows and in-memory Chroma with deterministic embeddings, one CSV with 1,000,000 rows and 80,000,022 bytes | A simulated quota pause left the retained CSV available to analytics. Analytics took 0.028 s over the first 20,000 rows and disclosed the bound. Resume and publication took 2.407 s for 724 chunks. Peak process RSS was 205.6 MiB. |
 | Mixed-format provenance | Small labeled synthetic corpus; local lexical retrieval, Poppler and portable Tesseract in the OCR run | Eight cases without OCR and nine with OCR. MRR and Recall@5 were 1.00 in both runs. Ten source references were verified in the OCR run. |
@@ -49,4 +61,4 @@ BGE on Windows 11 with a Core i3-10105 used two inference threads. First-batch t
 
 ## Release verification
 
-Backend regression, Ruff, the historical auditor, frontend typecheck, lint, build, and the production frontend's browser suite are the deterministic release gate. Live Gemini smoke and Docker are separate environment-dependent checks. [Current acceptance record](CURRENT_STATUS.md#release-verification)
+The final stabilization run recorded 552 backend tests and six production Chrome scenarios. In the latter fixture, seven uploads took 3.621 s, two analytics operations 619 ms, and a scoped answer 211 ms. The final entry bundle was 248.17 kB minified and 75.84 kB gzipped. Browser timings include application and polling overhead with scripted providers. One live Gemini assessment took about 7.91 s for six synthetic files and cited two files in a two-line answer. Docker could not be tested on that machine. [Current acceptance record](CURRENT_STATUS.md#release-verification)

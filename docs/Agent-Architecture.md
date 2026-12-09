@@ -7,9 +7,12 @@ Chat and Agent Studio share evidence and execution infrastructure. Chat can rout
 | `agentic_research`, `evidence_brief` | Gather bounded evidence and synthesize a traceable report. |
 | `multi_doc_comparison`, `contradiction_analysis` | Compare at least two ready documents and cite the sources for the comparison. |
 | `document_summary`, `corpus_overview` | Summarize individual documents and cover a requested corpus or batch. |
+| `document_assessment` | Assess or rank the requested documents against a shared criterion and disclose incomplete coverage. |
 | `factual_qa` | Ground an answer in retrieved sources. |
 
 The [orchestrator](../backend/app/services/agents/orchestrator.py) applies an explicit state machine, validates structured actions and executes registered tools. Tools cover workspace inventory, lexical or vector evidence, evidence inspection and typed analytics. Execution profiles constrain actions, retrieval, evidence, context, output and wall time. Quick prioritizes fewer operations, Intelligent balances coverage and generation, and Deep allocates evidence across documents before adding depth. Action and deployment budgets both apply. The executor does not control an upstream SDK call already on the wire.
+
+Chat dispatch considers requested format independently of task intent. For example, a request for the most and least interesting file in two lines routes to corpus assessment and carries the two-line constraint into synthesis. A question about why only two documents were searched instead reads an earlier execution record. Classification may consult a bounded model call for a materially ambiguous request. [Intent rules](../backend/app/services/intelligence/intent.py)
 
 ## Assessment and coverage
 

@@ -15,6 +15,16 @@ KIP targets **v2.0.0** on `release/kip-v2.0`. The React application is the prima
 
 Release stabilization verified 552 backend tests, Ruff, all seven historical benchmark artifacts, frontend typecheck, lint and production build, and six production Chrome scenarios after targeted retries. The isolated Windows launcher reported the configured extended profile through the frontend proxy. A separate live Gemini probe evaluated six synthetic documents, returned two starred lines and supplied two citations. Docker validation was unavailable on the test machine. [Release closure and evidence](IMPLEMENTATION_TRACKER.md#release-closure)
 
+| Checkpoint | Backend pytest | Where to find the record |
+| --- | ---: | --- |
+| v1.3 performance engineering | 397 | [Historical evaluation harness status](../evaluation/README.md#historical-status-v130) |
+| v1.4 engineering baseline, `cdf3067` | 457 | [Baseline handover](BATCH_A_HANDOVER.md) |
+| v2.0 product and persistence acceptance | 483 | [First consolidated acceptance](IMPLEMENTATION_TRACKER.md#p6--acceptance-checkpoint) |
+| v2.0 intelligence and scalability acceptance | 529 | [Intelligence milestone](IMPLEMENTATION_TRACKER.md#intelligence-and-scalability-milestone) |
+| v2.0 final stabilization | **552** | [Release closure](IMPLEMENTATION_TRACKER.md#release-closure) |
+
+These are counts from successive test suites. The final documentation audit verified the release references and configuration template. Application acceptance remains the recorded 552-test run. GitHub publication is a separate maintainer step.
+
 ## Known limits
 
 - Whole-workspace purge is unavailable. Browser disconnect and administrator revocation remove access through their respective mechanisms. [Deletion and retention behavior](Architecture.md#workspace-lifecycle-and-deletion)

@@ -19,3 +19,7 @@ Persistent conversation references coexist with a live inventory. Follow-ups can
 The application retains FastAPI, SQLite and bounded in-process execution. Its React client exposes state that used to be implicit, including citations, ingestion progress and coverage. A single-host installation provides durable storage without requiring separate orchestration services. A two-thousand-document lexical test and small labeled local-versus-remote embedding study quantify specific trade-offs. Full vector ingestion at that corpus size and generalization to a new benchmark remain open.
 
 The retained v1.2 research contains five neutral or negative adoption results. The current product uses targeted lexical evidence to solve exact identifier lookup. That design decision does not convert the earlier generic fusion experiment into a positive result. [Historical research synthesis](evaluation/v1.2_research_synthesis.md)
+
+## What the final acceptance establishes
+
+The scripted Chrome suite demonstrates that persisted scope, browser access, document changes and typed calculations work together through the production UI. A separate live Gemini call selected and represented six synthetic documents and returned the requested two starred lines with two citations. That checks one end-to-end model behavior. Repeated provider trials and independent-corpus claim evaluation remain open. [Verification record](IMPLEMENTATION_TRACKER.md#release-closure)

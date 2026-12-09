@@ -16,7 +16,7 @@ KIP is a workspace-scoped application for asking questions about documents, asse
 | --- | --- |
 | [What KIP does](#what-kip-does) | [Quickstart](#quickstart) |
 | [Architecture](#architecture) | [Configuration and deployment](#configuration-and-deployment) |
-| [Walkthrough](#walkthrough) | [Research and evaluation](#research-and-evaluation) |
+| [Application screens](#application-screens) | [Research and evaluation](#research-and-evaluation) |
 | [Limits and maintenance](#limits-and-maintenance) | [Documentation](#documentation) |
 
 ## What KIP does
@@ -25,13 +25,16 @@ A search engine can retrieve good passages while missing most of the documents r
 
 KIP started as a retrieval and evidence-grounded generation research project. The v1.x work established reproducible dense retrieval, in-process caching, workspace isolation and provenance. Version 2.0.0 adds persistent conversations and jobs, corpus-level intelligence, reproducible analytics and a React interface. The [release notes](docs/RELEASE_NOTES_V2.0.0.md) record the release state. Stable publication begins the [feature freeze](docs/Maintenance-Policy.md).
 
+The first implementation paired a FastAPI retrieval API with a Streamlit client. The v1.2 research cycle applied decision thresholds to retrieval experiments. v1.3 focused on latency and concurrency. v1.4 hardened authentication, tenant isolation and retained document lifecycle. The v2.0 branch made those pieces observable and usable through one interface. [Engineering history](docs/PROJECT_HISTORY.md)
+
 | Subsystem | Capabilities |
 | --- | --- |
+| Overview | Current corpus inventory, indexing activity, storage status and entry points to analysis. |
 | Knowledge Chat | Persistent scoped conversations, grounded answers, follow-ups, corpus assessment and ranking, citations and expandable execution coverage. |
 | Agent Studio | Bounded research, comparison, contradiction analysis, evidence briefs, summaries and corpus overview with Quick, Intelligent and Deep profiles. |
 | Document Library | Batch upload, queue and retry controls, explicit OCR, previews, retained versions, replacement, reindexing and confirmed single or bulk deletion. |
 | Data Intelligence | Dataset and sheet inspection, filtering, deterministic aggregation and grouping, trends, charts, calculation records and export. |
-| Workspaces | Isolated documents, conversations and jobs, browser reconnect, recovery files, regulated local or administrator provisioning, and storage diagnostics. |
+| Settings & System | Authorized workspace switching, recovery, rename and disconnect, with effective capacity, API status and theme settings. |
 
 ## Architecture
 
@@ -51,13 +54,13 @@ flowchart TD
     Analytics --> Sources
 ```
 
-**Ingestion.** The queue admits a batch under workspace and disk limits, retains source bytes, extracts text and source locators, builds passages and outlines, and embeds chunks. The new index generation is published after successful staging. SQLite-backed job state, leases, embedding quota windows and checkpoints let retriable work resume after restart. A replacement keeps the prior searchable generation available until publication.
+**Ingestion.** The queue checks workspace and disk capacity, retains the file, extracts text with locators, chunks it, and stages vectors. The generation becomes searchable at SQLite publication. The lexical passages and reusable outlines are built from that generation. SQLite-backed job state, leases, quota windows, and checkpoints let retriable work resume after restart. A replacement keeps the prior searchable generation available until publication.
 
 **Intelligence.** Chat resolves the current workspace inventory, explicit selections and earlier substantive answers before routing. Factual questions retrieve relevant passages. Corpus assessments apply criteria to authorized document outlines and supporting evidence, disclose incomplete coverage and can resume bounded work. Follow-ups reuse valid references and resolve current evidence where relevant. Execution explanations read an earlier run's record. Output constraints such as a two-line format travel alongside the intent.
 
 **Evidence.** Dense similarity search is paired with workspace- and generation-scoped lexical passage lookup for exact identifiers. Bounded Agent Studio workflows use structured actions, profiles and an evidence ledger. Citation references are checked against supplied evidence and source locators when available. Comparing a reference with the evidence does not establish that every generated claim is semantically supported. [System architecture](docs/Architecture.md) · [Agent architecture](docs/Agent-Architecture.md)
 
-**Analytics.** Data Intelligence reads authorized retained CSV, TSV, XLSX and structured JSON sources. It applies typed operations and renders calculated values or charts. Its bounded parsed-data cache keys results by source version and table. Analytics can continue while a retained upload waits for remote embedding quota, provided its source is available and parseable.
+**Analytics.** Data Intelligence reads authorized retained CSV, TSV and XLSX files. It applies typed operations and renders calculated values or charts. The bounded parsed-data cache keys data by source version and worksheet. Eligible files can be analyzed while awaiting embeddings. JSON is supported as a searchable document format.
 
 **Workspace lifecycle.** The server authenticates access tokens and browser sessions, then scopes metadata, source reads, indexes and history to the resolved workspace. Recovery credentials restore access to the existing workspace. Removing a document changes current evidence eligibility. [Workspace and deletion behavior](docs/Architecture.md#workspace-lifecycle-and-deletion)
 
@@ -66,16 +69,55 @@ flowchart TD
 | TXT, Markdown | UTF-8 text, including Markdown in linear form. |
 | PDF | Embedded text with page provenance. Optional OCR for scanned pages requires Poppler and Tesseract. Authorized PDF passwords are transient. |
 | DOCX, PPTX | Word text and supported presentation text including selected notes. Embedded media and some layout structures have limited extraction. |
-| CSV, TSV, XLSX, JSON | Searchable text and supported tabular operations. XLSX reads cached cell values without evaluating formulas. Bounded extraction and row sampling can limit results. |
+| CSV, TSV, XLSX | Searchable text and deterministic tabular operations. XLSX reads cached cell values without evaluating formulas. Analytics discloses applicable worksheet, row and column bounds. |
+| JSON | Bounded textual extraction for indexing and retrieval. |
 
-## Walkthrough
+### Technology and repository layout
 
-1. Start KIP, create or reconnect a workspace, and upload the sample documents.
-2. In Knowledge Chat, ask a document question and open a cited source. Follow up on the answer or ask for a ranking across the library and inspect coverage.
-3. In Agent Studio, compare documents or ask for an evidence brief. In Data Intelligence, calculate a grouped total or build a trend from a dataset.
-4. Use Document Library to check ingestion progress and manage versions. Settings shows workspace access, provider configuration and capacity.
+| Location | Responsibility |
+| --- | --- |
+| [`frontend-web/`](frontend-web) | React, TypeScript, Vite, TanStack Query, Recharts and Mermaid. |
+| [`backend/app/`](backend/app) | FastAPI, Pydantic, SQLite, Chroma and Qdrant, provider adapters, pandas and openpyxl. |
+| [`frontend/`](frontend) | Legacy Streamlit client. |
+| [`tests/`](tests) and [`frontend-web/e2e/`](frontend-web/e2e) | Backend regression and isolated Playwright production-browser scenarios. |
+| [`benchmarks/`](benchmarks), [`research/`](research) and [`paper/`](paper) | Frozen benchmark inputs and results, research records, and unpublished paper material. |
+| [`evaluation/`](evaluation) and [`docs/`](docs) | Auditors and engineering benchmark runners, architecture, operation, and release evidence. |
 
-The [demo guide](docs/DEMO_GUIDE.md) includes synthetic inputs and a repeatable walkthrough.
+## Application screens
+
+The Overview above shows indexed documents, workspace totals and recent activity. The other five screens below were captured from the production build against synthetic browser fixtures.
+
+### Knowledge Chat
+
+Trace a factual answer to its source, then ask why the search covered that scope.
+
+![Knowledge Chat with a cited answer and a follow-up](docs/assets/release/chat.webp)
+
+### Agent Studio
+
+Run a bounded workflow on a selected corpus and inspect its report, trace and citation map.
+
+![Agent Studio report covering six synthetic documents](docs/assets/release/agent-studio.webp)
+
+### Data Intelligence
+
+Calculate from retained data and inspect the computed rows and chart.
+
+![Data Intelligence quarterly comparison and chart](docs/assets/release/data-intelligence.webp)
+
+### Document Library
+
+Track ingestion and work with indexed documents, source versions and deletion.
+
+![Document Library processing queue and indexed inventory](docs/assets/release/library.webp)
+
+### Settings & System
+
+Inspect the effective profile and provider configuration. Workspace menus expose access and recovery actions.
+
+![Settings and System in the light theme](docs/assets/release/settings.webp)
+
+[Walkthrough, workspace controls and mobile captures](docs/DEMO_GUIDE.md#screenshots)
 
 ## Quickstart
 
@@ -90,6 +132,8 @@ npm ci --prefix frontend-web
 ```
 
 Set the appropriate server-side keys in `.env` before using live generation or remote embeddings. Open the [React development UI](http://127.0.0.1:5173/) and use the [local API reference](http://127.0.0.1:8000/docs) for interactive API schemas. The development UI proxies API calls to FastAPI. The deployment guide gives [same-origin serving and POSIX setup](docs/deployment.md#same-origin-build) and the [legacy Streamlit startup](docs/deployment.md#legacy-streamlit-client).
+
+To choose the extended local profile on Windows, set `$env:DEPLOYMENT_PROFILE = 'local_extended'` before launch or put `DEPLOYMENT_PROFILE=local_extended` in `.env`. The launcher uses the conservative local profile by default.
 
 ## Configuration and deployment
 
@@ -113,7 +157,7 @@ FastAPI can serve the built React bundle and API from one origin. The Dockerfile
 
 ## Research and evaluation
 
-KIP's five controlled v1.2 retrieval experiments preserved their datasets, criteria and outcomes. The separate asymmetric formatting pilot used 18 documents and 25 cases. Both control and treatment achieved **0.9133 MRR**. The expanded study used 50 documents and 80 cases.
+The original question was whether a dense embedding search could better discriminate among related technical documents without sacrificing interactive latency or multi-concept retrieval. The experiments used frozen corpora and labeled queries, changed one treatment at a time, and recorded reciprocal rank, hits within the first results, category effects and latency. The asymmetric formatting pilot used 18 documents and 25 cases. Both runs achieved **0.9133 MRR**. The expanded control and treatments used 50 documents and 80 cases.
 
 | Expanded dense control | Value |
 | --- | ---: |
@@ -121,9 +165,13 @@ KIP's five controlled v1.2 retrieval experiments preserved their datasets, crite
 | Hit@1 / Hit@3 / Hit@5 | 0.6875 / 0.8375 / 0.8750 |
 | Retrieval P95 | 643 ms |
 
-Cross-encoder reranking reached 0.7762 MRR but failed the full adoption criteria. Hybrid BM25+dense retrieval, sentence-boundary chunking and context optimization also failed their criteria. All five candidates left the original dense research baseline in place. The independent-corpus protocol is a draft without recorded results, and the retained paper material is unpublished. [Frozen baseline](benchmarks/kip_v1_2_expanded_baseline_20261014_112147.json) · [Research history](docs/Research-Roadmap.md) · [Paper records](paper/README.md)
+The expanded study targeted 0.8200 overall MRR, with a P95 latency budget and preserved multi-concept performance. Reranking reached 0.7762 MRR and regressed on latency and multi-concept queries. Broad BM25+dense fusion reached 0.7094 MRR, with the largest losses among paraphrases. Sentence-boundary chunking improved some boundary queries and reduced overall MRR to 0.7471. Context optimization reduced input size and omitted relevant evidence in some cases, for 0.7542 MRR. The dense baseline was retained. Smaller, diagnostic engineering tasks later led to opt-in exact identifier retrieval, durable ingestion and corpus coverage reporting. The independent-corpus protocol remains a draft without results. The paper material is unpublished. [Frozen baseline](benchmarks/kip_v1_2_expanded_baseline_20261014_112147.json) · [Research synthesis](docs/evaluation/v1.2_research_synthesis.md) · [Paper records](paper/README.md)
 
 Current engineering measurements use different workloads. A synthetic SQLite text index retrieved all 11 tested identifiers over 200,000 passages. On the 20-document scripted corpus fixture, ready outlines increased unique citation coverage from 6 to 20 and eliminated 6 per-document vector calls. Measured time on that fixture rose from 1.85 to 2.89 ms. These measurements concern lookup and orchestration. [Benchmark conditions and limitations](docs/Benchmarking.md)
+
+### Latest local acceptance
+
+**552 backend tests** and **six production Chrome scenarios** passed. Ruff lint and format, frontend typecheck, lint and build, and the seven-artifact historical audit also passed. The browser suite exercised real FastAPI, SQLite, Chroma and the built React bundle with deterministic providers. One separate live Gemini ranking represented six synthetic documents and returned two starred lines with two citations. The isolated Windows launcher reported the extended profile through the Vite proxy. [Acceptance and publication status](docs/CURRENT_STATUS.md)
 
 Run deterministic verification from the repository root with your virtual environment's Python:
 
@@ -135,8 +183,9 @@ python -m evaluation.validate_benchmark_metrics
 npm run typecheck --prefix frontend-web
 npm run lint --prefix frontend-web
 npm run build --prefix frontend-web
-npx --prefix frontend-web playwright install chromium
-npm run test:e2e --prefix frontend-web
+cd frontend-web
+npx playwright install chromium
+npm run test:e2e
 ```
 
 The browser suite uses the production frontend and an isolated backend with scripted provider fixtures. See [current status](docs/CURRENT_STATUS.md) for acceptance and optional-provider evidence.
@@ -145,17 +194,19 @@ The browser suite uses the production frontend and an isolated backend with scri
 
 - Remote generation depends on credentials, quotas and provider availability. Local ONNX can remove the remote embedding dependency, and has a measured English retrieval advantage over its own multilingual results on the small labeled comparison.
 - Reference validation verifies linkage to supplied evidence. Human review remains appropriate for claim accuracy and subjective assessments.
-- OCR, extraction and analytics have format and resource limits. KIP does not execute spreadsheet formulas.
+- OCR accuracy depends on the page and the installed language. Extraction and analytics enforce bounds. Spreadsheet formulas are never executed.
 - SQLite, in-process workers and caches target a bounded single-host deployment. Full extended-scale vector ingestion, representative concurrent workloads and generalization to an independent retrieval corpus remain open.
+- The final Docker check had no running daemon. Workspace disconnect and administrator revocation preserve data. Whole-workspace purge is outside this release.
 - Post-release maintenance covers security, provider compatibility, critical bugs, dependencies, reproducibility and documentation. [Maintenance policy](docs/Maintenance-Policy.md)
 
 ## Documentation
 
 | Topic | Documents |
 | --- | --- |
-| Status and decisions | [Current status](docs/CURRENT_STATUS.md) · [Implementation tracker](docs/IMPLEMENTATION_TRACKER.md) · [Release notes](docs/RELEASE_NOTES_V2.0.0.md) · [Engineering history](docs/PROJECT_HISTORY.md) |
+| Status and decisions | [Current status](docs/CURRENT_STATUS.md) · [Implementation tracker](docs/IMPLEMENTATION_TRACKER.md) · [Release notes](docs/RELEASE_NOTES_V2.0.0.md) · [Engineering history](docs/PROJECT_HISTORY.md) · [Changelog](docs/Changelog.md) |
 | Architecture | [System](docs/Architecture.md) · [Agent execution](docs/Agent-Architecture.md) · [Frontend](docs/Frontend-Architecture.md) · [Requirements](docs/SRS.md) |
 | Operation | [API reference](docs/API-Reference.md) · [Deployment](docs/deployment.md) · [Demo guide](docs/DEMO_GUIDE.md) |
 | Evidence | [Technical case study](docs/Technical-Case-Study.md) · [Benchmarks](docs/Benchmarking.md) · [Research program](docs/Research-Roadmap.md) |
+| Maintenance | [Vision](docs/Vision.md) · [Maintenance policy](docs/Maintenance-Policy.md) · [Release checklist](docs/Final-Release-Plan.md) |
 
 Maintained by **Arnav Bhatt**. KIP is available under the [MIT License](LICENSE).

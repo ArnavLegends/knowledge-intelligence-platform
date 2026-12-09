@@ -1,6 +1,6 @@
 # Assets
 
-This directory stores static project assets used across documentation, the user interface, and marketing materials.
+This directory is reserved for shared static assets. The v2.0 screenshot gallery uses optimized WebP images in [`docs/assets/release/`](../docs/assets/release/), captured from the production React build using synthetic demonstration data. [Demo gallery](../docs/DEMO_GUIDE.md)
 
 ## Intended Contents
 

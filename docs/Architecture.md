@@ -22,6 +22,12 @@ Parser results include source locators where supported, for example a PDF page, 
 
 A persistent cache avoids repeating embeddings within the same workspace and configured embedding identity. Checkpoints preserve successful partial batches across retriable stops. The application records rolling provider quota reservations and cooldowns, bounds cache size and holds capacity for interactive operations. Job states expose actionable quota, password and extraction conditions. Cancellation cooperates at bounded stage boundaries.
 
+### Identity and visibility
+
+An upload's SHA-256 content hash identifies its bytes and supports deduplication within a workspace. A replacement retains the logical document ID and records the new content hash. Chunks derive a stable ID from the parsed document identity and chunk number. Published vectors include a generation prefix and the vector adapters derive storage IDs from workspace and chunk identity. Retrieval filters to the authorized workspace and active generation, so staging and replacement do not expose a half-built index. [Chunk identity](../backend/app/services/chunking/service.py) · [Publication](../backend/app/services/indexing/service.py)
+
+The in-memory search cache keys requests by workspace, collection, query vector and filters, and incorporates the active generation set. A write invalidates affected cached results. Durable embedding cache entries and job checkpoints are separate. They reduce provider calls without becoming a searchable source index.
+
 ## Conversational intelligence and evidence
 
 On a turn the application resolves the authorized inventory and explicit document scope. Durable conversation records hold turns, generation references and execution metadata. The router selects a direct operation for obvious intent. Genuine strategy ambiguity can trigger one bounded classification request. Output formatting is an independent concern.
@@ -32,7 +38,7 @@ Candidate search scope measures the documents authorized for a search. It does n
 
 ## Storage, compatibility and analytics
 
-The selected profile bounds collection and context work. SQLite coordinates workspace IDs, document generations, job and conversation state. Chroma or Qdrant stores scoped vectors. An embedding space depends on the provider, model or revision, dimensions and distance. Chroma can open a dimension-specific collection where compatible. Qdrant checks the collection schema. Select a distinct collection and reindex retained sources after a model change. [Index migration](deployment.md#local-embedding-setup-and-index-migration)
+The selected profile bounds collection and context work. SQLite coordinates workspace IDs, document generations, job and conversation state. Chroma or Qdrant stores scoped vectors. The configured collection identity derives from the base name, provider, model, dimensions and schema. The local ONNX index also incorporates its configured revision. Reindex retained sources after a change of embedding space. [Index migration](deployment.md#local-embedding-setup-and-index-migration)
 
 Analytics reads the authorized source generation or an eligible queued dataset. The pandas and read-only/data-only XLSX paths support bounded, typed inspection, filters, grouping and calculations. Cache keys include generation and sheet identity. Published calculation results include identifiers, row scope, filters and warnings. Data Intelligence can compute during a remote embedding pause. Formula evaluation and model-generated executable code are outside the analytics contract.
 
@@ -40,7 +46,7 @@ Analytics reads the authorized source generation or an eligible queued dataset. 
 
 A workspace ID identifies scope, with token authentication or an authorized HTTP-only browser session proving access. The registry stores token and recovery hashes and supports revocation. New cloud provisioning is administrator-controlled. Eligible local provisioning is loopback-only. Browser disconnect removes its access grant. Recovery reconnects to existing state. [Provisioning and recovery API](API-Reference.md#workspaces-and-browser-access)
 
-Deleting a document removes retained versions and the document from current retrieval, preview and analytics. Its searchable vector, passage and outline data are removed from the applicable index. Saved answers and execution records are conversation history and can contain prior source information. Use conversation deletion separately to remove the stored thread. Out-of-application exports and earlier backups remain under their holder's control. Historic or replaced evidence is unavailable for current verification once its generation is gone or superseded. Bounded embedding cache entries can persist until eviction and are separate from searchable evidence.
+Deleting a document removes retained versions and the document from current retrieval, preview and analytics. Its searchable vector, passage and outline data are removed from the applicable index. Source excerpts for the deleted document are removed from stored history entries. Generated prose and execution metadata may still refer to that document. Conversation deletion is a separate operation. Downloaded exports and earlier backups remain under their holder's control. Evidence from a superseded generation is unavailable for current verification. Bounded embedding cache entries can persist until eviction and are separate from searchable evidence.
 
 ## Runtime and deployment boundaries
 

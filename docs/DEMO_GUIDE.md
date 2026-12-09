@@ -27,6 +27,12 @@ Build the production frontend before running the Playwright suite. It launches F
 
 These captures show the production build running against a synthetic demonstration workspace during Chrome acceptance.
 
+![Knowledge Chat with a cited synthetic answer and a follow-up](assets/release/chat.webp)
+
+| Workspace controls | Light mobile view |
+| --- | --- |
+| ![Workspace menu with switch and recovery actions](assets/release/workspace-menu.webp) | ![Knowledge Chat in a light mobile viewport](assets/release/mobile.webp) |
+
 | View | Capture |
 | --- | --- |
 | Overview | [Indexed documents and activity](assets/release/overview.webp) |

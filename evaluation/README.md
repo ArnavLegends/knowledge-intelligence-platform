@@ -6,7 +6,11 @@ This directory contains the lightweight, self-contained AI evaluation harness fo
 measuring retrieval hit rates, Mean Reciprocal Rank (MRR), keyword coverage, and
 stage latencies across the Knowledge Intelligence Platform.
 
-## Current Status (v1.3.0)
+## v2.0 verification entry points
+
+Use the [benchmark guide](../docs/Benchmarking.md) and [acceptance record](../docs/CURRENT_STATUS.md#release-verification) for the current release. The offline auditor reads the frozen historical artifacts. The passage-scale, mixed-format and local-embedding runners use distinct engineering workloads with their own evidence and limits.
+
+## Historical status (v1.3.0)
 
 The evaluation harness is fully implemented, provider-backed baselines have been
 executed (v1.1, v1.2 experiments, and expanded baseline), and all 5 candidate

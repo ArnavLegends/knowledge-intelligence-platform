@@ -16,6 +16,8 @@ npm ci --prefix frontend-web
 
 Set provider credentials in the existing or newly copied `.env`. The script uses a loopback backend, validates the new process's readiness and runs Vite on port 5173. Use [the Vite UI](http://127.0.0.1:5173/) and [FastAPI's schema explorer](http://127.0.0.1:8000/docs). Keep the React and API origin host consistent during development so the browser can replay the workspace session.
 
+The launcher defaults to `local` and honors `local_extended` in the process environment or root `.env`. The process environment takes precedence. From the same PowerShell session, set `$env:DEPLOYMENT_PROFILE = 'local_extended'` before running the launcher to select the larger ceilings. Omit `RETRIEVAL_DEFAULT_THRESHOLD` to leave the optional distance filter unset. An empty assignment for that numeric setting prevents settings validation.
+
 ## Same-origin build
 
 The following POSIX commands express the same build and loopback launch used by the application and container. The Windows startup script remains the reference developer path.
@@ -85,6 +87,8 @@ EMBEDDING_CACHE_REVISION=c5ac6c397e27c80e0229ec647987f2e553fc0ba9
 ```
 
 This switch is deployment-wide. Keep a backup and choose a distinct collection when changing providers, model revisions, or dimensions. Configure the new provider and collection, restart and reindex each workspace from its retained sources with the workspace's own credentials. Check searches against the new collection before retiring an earlier one. Records with unavailable original sources cannot be reindexed from the UI alone.
+
+For a compatible published generation with missing SQLite passages or outlines, use the authenticated [derived-index rebuild route](API-Reference.md#documents-and-persistent-ingestion). It reconstructs from published passages without submitting an embedding request. A missing generation or incomplete vector payload requires normal reindexing or the original file.
 
 ## PDF OCR and extraction
 

@@ -1,14 +1,9 @@
 # Scripts
 
-This directory will contain utility and automation scripts for development, operations, and maintenance tasks.
+## Current tools
 
-## Intended Contents
-
-- Development setup helpers
-- Data ingestion utilities
-- Benchmark execution scripts
-- Database migration helpers
-- Release and versioning automation
+- [`start-dev.ps1`](start-dev.ps1) launches local FastAPI and Vite after validating ports and loading the active profile. See the [Windows startup instructions](../docs/deployment.md).
+- [`diagnose_gemini_provider.py`](diagnose_gemini_provider.py) makes live provider requests to diagnose generation and embeddings. Use configured credentials and backend imports. Run offline reproducibility checks from [`evaluation/`](../evaluation/) separately.
 
 ## Guidelines
 

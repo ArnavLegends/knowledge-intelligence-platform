@@ -35,6 +35,14 @@ Each release documents significant engineering changes while maintaining histori
 
 ---
 
+## [v2.0.0] — Local release candidate
+
+- React becomes the primary client, alongside the retained legacy Streamlit application.
+- Workspace conversations, batch intake, provider quota recovery and document versions persist across restart.
+- Corpus assessment, evidence coverage and diagnostic follow-ups expose how an answer was produced.
+- Deterministic analytics runs on eligible retained datasets while remote indexing is pending.
+- Final local acceptance recorded 552 backend tests and six production Chrome scenarios. Maintainer publication remains separate. [Release notes](RELEASE_NOTES_V2.0.0.md)
+
 ## [v1.4.0] — Security-First Engineering Revamp
 
 **Release Date:** 2026-10-23
