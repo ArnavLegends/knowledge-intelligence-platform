@@ -1,27 +1,27 @@
 # Knowledge Intelligence Platform (KIP)
 
-**Retrieve. Reason. Verify. Deliver.**
+KIP is a workspace for asking questions across documents, comparing evidence, and calculating from spreadsheets. Answers link to the passages they cite and show how much of the selected corpus was examined. Calculations identify the source data and operations used.
 
 ![KIP v2.0.0](https://img.shields.io/badge/KIP-2.0.0-145a7b)
+[![CI on main](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml?query=branch%3Amain)
+![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab?logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?logo=fastapi&logoColor=white)
+![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178c6?logo=react&logoColor=white)
 [![MIT license](https://img.shields.io/badge/License-MIT-247a48)](LICENSE)
-[![CI](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml/badge.svg?branch=release%2Fkip-v2.0)](https://github.com/ArnavLegends/knowledge-intelligence-platform/actions/workflows/ci.yml)
-![Python 3.11+](https://img.shields.io/badge/Python-3.11%2B-3776ab)
-![React and TypeScript](https://img.shields.io/badge/React-TypeScript-3178c6)
 
-KIP is a workspace-scoped application for asking questions about documents, assessing a library, tracing answers to evidence, and calculating results from datasets. Its primary client is a React application backed by FastAPI, SQLite, retained source files, and a Chroma or Qdrant vector index.
+[Quickstart](#quickstart) · [Application screens](#application-screens) · [Architecture](#architecture) · [Research and evaluation](#research-and-evaluation) · [Documentation](#documentation)
 
 [![KIP overview with indexed documents and knowledge activity](docs/assets/release/overview.webp)](docs/DEMO_GUIDE.md#screenshots)
 
-| Explore | Build and verify |
-| --- | --- |
-| [What KIP does](#what-kip-does) | [Quickstart](#quickstart) |
-| [Architecture](#architecture) | [Configuration and deployment](#configuration-and-deployment) |
-| [Application screens](#application-screens) | [Research and evaluation](#research-and-evaluation) |
-| [Limits and maintenance](#limits-and-maintenance) | [Documentation](#documentation) |
+- **Knowledge Chat and Agent Studio** support cited answers, follow-up questions, and comparisons across selected documents.
+- **Document Library** tracks ingestion progress and preserves source versions in authorized workspaces.
+- **Data Intelligence** runs deterministic calculations on CSV, TSV, and XLSX files and exports the results.
 
 ## What KIP does
 
 A search engine can retrieve good passages while missing most of the documents relevant to a comparison. A chat interface can make that discrepancy hard to see. KIP records which documents were available, selected, covered, represented in synthesis, and cited. For spreadsheet questions it also records the operations and data used to calculate the answer.
+
+The React client uses a FastAPI backend, SQLite, retained source files, and a Chroma or Qdrant vector index. [Configuration and deployment](#configuration-and-deployment) · [Limits and maintenance](#limits-and-maintenance)
 
 KIP started as a retrieval and evidence-grounded generation research project. The v1.x work established reproducible dense retrieval, in-process caching, workspace isolation and provenance. Version 2.0.0 adds persistent conversations and jobs, corpus-level intelligence, reproducible analytics and a React interface. The [release notes](docs/RELEASE_NOTES_V2.0.0.md) record the release state. Stable publication begins the [feature freeze](docs/Maintenance-Policy.md).
 

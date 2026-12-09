@@ -1,10 +1,10 @@
-# GitHub Configuration
+# GitHub configuration
 
 This directory contains GitHub-specific configuration for the Knowledge Intelligence Platform.
 
 ## Contents
 
-- **workflows/** — Continuous integration and automation pipelines
+- [`workflows/ci.yml`](workflows/ci.yml) runs backend and frontend checks.
 
 ## Purpose
 

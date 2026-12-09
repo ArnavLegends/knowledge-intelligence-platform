@@ -6,7 +6,7 @@
 
 ---
 
-For v2.0, use the [release checklist](Final-Release-Plan.md), [current CI workflow](../.github/workflows/ci.yml) and [maintenance policy](Maintenance-Policy.md). The 397-test baseline described below belongs to the v1.3 checkpoint.
+For v2.0, use the [release checklist](Final-Release-Plan.md), [GitHub configuration](../.github/CONFIGURATION.md) and [maintenance policy](Maintenance-Policy.md). The 397-test baseline described below belongs to the v1.3 checkpoint.
 
 # Purpose
 

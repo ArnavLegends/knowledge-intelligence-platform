@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import type { Page } from "@playwright/test";
+import type { Page, Response } from "@playwright/test";
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -43,6 +43,21 @@ async function navigate(page: Page, label: string) {
   const mobileNav = page.getByRole("navigation", {name: "Mobile navigation"});
   const navigation = await mobileNav.isVisible() ? mobileNav : page.getByRole("navigation", {name: "Main navigation"});
   await navigation.getByRole("button", {name: label, exact: true}).click();
+}
+
+async function waitForIndexedBatch(page: Page, admission: Response) {
+  expect(admission.status()).toBe(202);
+  const {id} = await admission.json();
+  const workspaceId = await admission.request().headerValue("X-KIP-Workspace-ID");
+  if (!workspaceId) throw new Error("The upload request did not identify its workspace.");
+
+  await expect.poll(async () => {
+    const batch = await page.request.get(`/api/v1/ingestion/batches/${id}`, {
+      headers: {"X-KIP-Workspace-ID": workspaceId},
+    });
+    expect(batch.ok()).toBe(true);
+    return (await batch.json()).state;
+  }, {message: `Ingestion batch ${id} should finish indexing`, timeout: 30_000}).toBe("indexed");
 }
 
 test.beforeAll(async () => {
@@ -310,7 +325,7 @@ test("workspace persistence, evidence and numerical analytics through the produc
   const admitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/ingestion/batches") && response.request().method() === "POST");
   await page.getByLabel("Choose files").setInputFiles([...fixtures, {name: "quarterly-revenue.csv", mimeType: "text/csv", buffer: Buffer.from("Quarter,Revenue\nQ1,12\nQ2,15\nQ3,18\nQ4,21\n")}]);
   await navigate(page, "Settings & System");
-  expect((await admitted).status()).toBe(202);
+  await waitForIndexedBatch(page, await admitted);
   await navigate(page, "Document Library");
   await expect(page.getByRole("region", {name: "Processing queue"})).toBeVisible();
   await expect(page.getByRole("row").filter({hasText: "quarterly-revenue.csv"})).toBeVisible();
@@ -488,7 +503,9 @@ test("workspace persistence, evidence and numerical analytics through the produc
   await expect(page.getByText(/Uploaded file is empty/)).toBeVisible();
   const largeStart = performance.now();
   const large = Buffer.from(Array.from({length: 1500}, (_, i) => `Entry ${i + 1}. The acceptance archive records a reproducible sensor calibration step.\n`).join(""));
+  const archiveAdmitted = page.waitForResponse((response) => response.url().endsWith("/api/v1/ingestion/batches") && response.request().method() === "POST");
   await page.getByLabel("Choose files").setInputFiles({name: "calibration-archive.txt", mimeType: "text/plain", buffer: large});
+  await waitForIndexedBatch(page, await archiveAdmitted);
   await expect(page.getByRole("row").filter({hasText: "calibration-archive.txt"})).toBeVisible();
   timings.multiChunkUploadMs = Math.round(performance.now() - largeStart);
   timings.multiChunkUploadBytes = large.length;
