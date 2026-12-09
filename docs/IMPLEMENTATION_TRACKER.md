@@ -127,6 +127,86 @@ The acceptance artifact directory contains 24 sanitized screen captures, `screen
 - Recovery export originally minted an alternate credential that authentication did not check. The registry now checks its hash against the same active workspace.
 - Browser review caught an overflowing upload control and cramped mobile rows. File inputs remain visually hidden, and mobile library rows display all document actions.
 
+## Intelligence and Scalability milestone
+
+| Work package | Status | Implementation, evidence and remaining work |
+| --- | --- | --- |
+| I01 Unified routing | INCOMPLETE | `services/intelligence/intent.py`, `chat.py`, and `agents/orchestrator.py` share typed routing. Chat uses one bounded classifier call for indirect document tasks. Complex mixed analysis and reference resolution still need broader coverage. |
+| I02 Conversations | INCOMPLETE | `api/v1/conversations.py`, `services/intelligence/conversations.py`, and `KnowledgeChat.tsx` add durable workspace-owned chat, editing, retry, restore, feedback, export, abort, and drafts. Chrome verified older history search, pagination, and deep-link draft restoration past 51 newer threads. Retained older context uses compact question and scope records. |
+| I03 Execution and feedback | INCOMPLETE | `services/intelligence/execution.py` records coverage, explicit scope exclusions, provider codes, citations, limitations and calculation IDs. Tests verify a 2-of-20 explanation and failure without fabricated coverage. Full stage timing and failure detail across all tools remain open. |
+| I04 Document intelligence | INCOMPLETE | `outlines.py` derives topics and candidate entities across indexed text, stores locatable section excerpts, and allocates Deep evidence across documents before adding depth. Comparison and contradiction require a statement citing two distinct documents. The 6/20/48 fixture verified coverage and continuation. Semantic claim extraction and hierarchical model synthesis remain open. |
+| I05 Retrieval | INCOMPLETE | `passages.py`, `lexical.py`, and `rag/service.py` add workspaced and versioned full-text identifier lookup, adjacent passages for contextual questions, selective dense lookup, deduplication, and bounded context. The 200,000-passage fixture returned all 11 identifiers. Calibrated thresholds and representative production relevance comparisons remain open. |
+| I06 Response presentation | INCOMPLETE | `rag/service.py`, `calculations.py`, and `KnowledgeChat.tsx` validate source IDs, group evidence by document, and display typed calculation results. Generated factual claims and numbers outside typed calculations still lack comprehensive validation. |
+| I07 Persistent ingestion | VERIFIED | `documents/jobs.py`, `job_registry.py`, `api/v1/ingestion.py`, and `DocumentLibrary.tsx` implement durable admission, leases, quota and password states, pause, retry, cancellation, progress, and restart recovery. Backend tests verified resumed checkpoints and browser acceptance verified queued uploads across navigation. |
+| I08 Embedding efficiency | VERIFIED | `embeddings/manager.py`, `quota.py`, and `checkpoints.py` add separate credentials, project-wide durable rolling quotas, transactional leases, restart-persistent provider cooldowns, a bounded cache, and an interactive worker slot. Token reservations use actual provider metadata when available and estimates otherwise. Duplicate-heavy fixtures reduced calls from 10 to 1 cold and 0 warm. |
+| I09 Local embeddings | INCOMPLETE | `providers/local_onnx.py` provides opt-in BGE CPU inference and a separate collection identity. The same labeled corpus ran on BGE and Gemini. Selection is deployment-wide, and the Ryzen 3 5300U target and per-workspace switching remain unverified. See [local model setup and results](../evaluation/LOCAL_EMBEDDINGS.md). |
+| I10 Capacity | INCOMPLETE | `core/config.py`, `documents/storage.py`, `job_registry.py`, and `CapacitySettings.tsx` add the extended profile, disk reservations, version accounting, cleanup, and pagination. The 76.3 MiB CSV smoke and a 2,000-document, 200,000-passage SQLite index passed. A full vector ingest at those counts and full 250 MiB and 10 GiB tests remain open. |
+| I11 Extraction | INCOMPLETE | `documents/parsers/` adds encrypted PDF and Office container classification, bounded extraction, completeness, and source locators. Real Poppler and portable Tesseract recognized a scanned page and verified page provenance. Large scanned-file memory behavior remains unverified. |
+| I12 Data Intelligence | VERIFIED | `analytics/service.py`, `engine.py`, `cache.py`, and `DataIntelligence.tsx` use authorized source versions independently of embeddings. Tests verified calculations during a quota pause and after restart. The fixture disclosed row limits, and the parsed cache is bounded at 24 MiB. |
+| I13 Agent execution | INCOMPLETE | `agents/orchestrator.py` uses profile budgets, uncovered-document correction and continuation, and cooperative cancellation. Deep decomposition, broader validation of corrective retrieval, and cancellation of active upstream SDK calls remain open. |
+| I14 Provider reliability | INCOMPLETE | `core/provider_errors.py`, provider adapters, and the conversation API normalize upstream failures and stream real execution phases and the validated final response. Provider token deltas and active HTTP cancellation remain open. |
+| I15 Navigation | VERIFIED | `app/navigation.ts`, `App.tsx`, and `workspace.spec.ts` cover refresh, back and forward, deep links, workspace switching, reconnect, draft restore, independent uploads, and direct Vite HMR. |
+| I16 Interaction design | INCOMPLETE | `KnowledgeChat.tsx`, `DocumentLibrary.tsx`, `CapacitySettings.tsx` and `styles/index.css` add source groups, retry states, responsive queue controls, profile settings and reduced motion. Browser capture covered six pages in both themes at both sizes. Actual provider usage totals and a full accessibility audit remain open. |
+| I17 Performance | INCOMPLETE | `App.tsx`, lazy chart and diagram components, provider managers, and paginated inventory reduce initial work. Building the prior release commit and current tree with Vite 6.4.6 measured 1,142.71 → 237.65 kB minified and 331.36 → 73.19 kB gzipped for entry JavaScript. Corpus vector calls fell from six to zero on ready outlines. A representative concurrency matrix and an end-to-end 10× gain remain unverified. |
+| I18 Security and integrity | INCOMPLETE | Authenticated chat, jobs, analytics and vector paths enforce workspace scope. PDF passwords are transient, prompts isolate reference text, and Settings discloses remote processing. Fixtures verify isolation and the Docker ignore rules exclude secrets and runtime state. Container and full adversarial validation remain open. |
+| I19 Evaluation | INCOMPLETE | `tests/test_intelligence_pipeline.py`, `evaluation/run_local_embedding_benchmark.py` and `evaluation/run_mixed_format_evaluation.py` add deterministic corpus, mixed-format provenance, OCR, and local-vs-Gemini comparisons. Historical artifacts match HEAD. Live multi-format claim-quality adjudication remains open. |
+| I20 Final acceptance | INCOMPLETE | 529 pytest tests, Ruff lint and format, seven historical benchmark artifacts, frontend typecheck, lint, build, three production Chrome tests, and a live Gemini generation probe passed. The Docker client had no reachable Linux daemon, and full-capacity mixed-format vector tests remain open. |
+
+### Measured results
+
+| Deterministic corpus | Per-document vector search path | Saved outline path | Local fixture wall time |
+| --- | --- | --- | --- |
+| 6 documents | 6 cited, 6 searches | 6 cited, 0 searches | 4.27 ms → 2.45 ms |
+| 20 documents | 6 cited, 6 searches | 20 cited, 0 searches | 1.85 ms → 2.89 ms |
+| 48 documents | 6 cited, 6 searches | 20 cited, 0 searches | 2.12 ms → 5.00 ms |
+
+Continuing the 48-document run cited another 20 distinct documents. These runs use scripted retrieval and synthesis, and measure unique citation coverage rather than the accuracy of generated claims. The checkpoint test made two calls before a simulated quota interruption, reused one successful result on restart, and made one additional call to complete three inputs with repeated content. A separate workspace required both unique inputs to be computed.
+
+The [passage scale runner](../evaluation/run_passage_scale.py) indexed 2,000 synthetic documents and 200,000 passages in 40.491 s. SQLite occupied 84,111,360 bytes. All 11 identifier queries retrieved the expected document. First lookup took 12.126 ms and the median of the next ten was 6.888 ms. This test used the text index and structural representations with synthetic passages.
+
+The mixed-format BM25 evaluation ran eight labeled retrieval cases and verified nine source references. The run with portable Tesseract added one scanned-PDF case and verified ten references. Both runs achieved 1.00 MRR and recall@5 on the small synthetic corpus. Unique-document precision@5 was 0.643 without OCR and 0.688 with OCR. These results measure retrieval and provenance. [Mixed-format fixtures and commands](../evaluation/MIXED_FORMAT_RETRIEVAL.md)
+
+| Windows ingestion test with Chroma and deterministic embeddings | 74-byte CSV | 80,000,022-byte CSV |
+| --- | --- | --- |
+| Source rows | 4 | 1,000,000 |
+| Admission | 0.032 s | 0.575 s |
+| Parse and pause on a simulated provider quota | 1.600 s with cold imports | 0.480 s |
+| Analytics during pause | 0.020 s, 4 rows | 0.028 s, 20,000 rows with limit disclosed |
+| Resume and publish | 0.110 s, 1 chunk | 2.407 s, 724 chunks |
+| Peak process RSS | 181.3 MiB | 205.6 MiB |
+
+The worker was reinstantiated against the same SQLite database and source directory. During the pause the capacity report showed reserved bytes equal to each source size. Publication transferred those bytes to retained storage. These are synthetic single-file runs with an in-memory index.
+
+The live model comparison used 14 synthetic passages and 18 labeled queries. BGE achieved 0.742 overall MRR, 0.917 English MRR and 0.132 cross-language MRR. Gemini achieved 1.000 across those splits on this sample, using two embedding requests. Quantized BGE on an Intel Core i3-10105 ran at 40.32 passages/s with 13.48 ms median warm query latency, about 160 MiB peak RSS, and about 33.1 MiB model files. [Detailed benchmark and commands](../evaluation/LOCAL_EMBEDDINGS.md)
+
+The final production Chrome fixture measured 3.621 s for a seven-file batch, 1.881 s for a 123,393-byte upload, 614 ms for two analytics operations, and 168 ms for a scoped question. The earlier benchmark used synchronous upload. The current upload measurements include durable admission, status polling and publication. A separate live Gemini generation smoke completed one short synthetic prompt in 4.169 s. Two lazy Mermaid chunks still exceed Vite's 500 kB warning threshold.
+
+### Startup and configuration
+
+Use the setup commands below and retain the existing workspace database, document storage directory, and vector store directory. For a separate embedding credential, set `EMBEDDING_API_KEY` in `.env`. For provider-managed quotas, keep the configured RPM, TPM and daily limits at zero. Set `DEPLOYMENT_PROFILE=local_extended` on a trusted local installation when testing the extended ceilings. Use the Settings page to check reserved and retained capacity.
+
+To try BGE, install the pinned model files, set the four local embedding variables shown in `.env.example`, and reindex retained sources using the deployment guide. Use a persistent data volume for deployment. The local queue cannot run while the backend is stopped.
+
+## Release closure
+
+| Work | Result |
+| --- | --- |
+| F01 Routing | Informal rankings use corpus assessment and a shared rubric. Length and rating constraints stay separate from intent. Regression cases include the five reproduced questions and follow-up variants. |
+| F02 Continuity | A saved thread reconciles current inventory, selections and source generations. Tests cover unrelated deletion, replaced evidence, new files, older history, reload and workspace isolation. Deleted excerpts are removed from stored source entries. Generated historical text and previously downloaded exports have separate retention semantics. |
+| F03 Evidence | Coverage records distinguish candidate scope, explicit examination, representation and citations. Diagnostics refer to the historical run. Citation checking validates references against supplied evidence. Semantic support still depends on the quality of the cited evidence and generation. |
+| F04 Document Library | Browser tests cover visible confirmation, cancellation, paged and filtered bulk selection, and partial failure with retry. Backend regressions verify deletion revokes stale ingestion leases and removes derived passages. |
+| F05 Workspaces | Browser tests cover both indicators, keyboard and touch-width interactions, switching, recovery and disconnect. Authorized rename is available. Whole-workspace purge is outside this release. |
+| F06 Frontend | Production Chrome exercises desktop, mobile, light and dark. Chat uses one bounded message region and a separate composer. System status describes observed API availability. |
+| F07 Operations | The extended launcher returned 250 MiB per upload, 10 GiB per workspace, 2,000 documents and 200,000 chunks through the Vite proxy. The derived-index recovery test uses published passages without an embedding call. |
+| F08 Documentation | README, deployment and migration, API reference, feature and architecture guides, evaluation, demo screenshots, maintenance policy and release notes were reconciled. Frozen research remains intact. |
+| F09 Hygiene and CI | The release uses v2.0.0 consistently. CI includes backend, frontend, production browser tests and the historical auditor. |
+| F10 Local acceptance | 552 backend tests, Ruff lint and format, seven historical benchmark artifacts, frontend typecheck/lint/build and six Chrome scenarios passed. Docker validation was blocked by the missing Linux daemon. |
+| F11 Publication | Verify the release-branch CI and pull request checks on the pushed revisions before integrating or tagging. See the GitHub repository for the actual integration and tag state. |
+
+One live Gemini call assessed six synthetic documents in approximately 7.91 seconds. All six appeared in the assessment context. The output cited two selected files and contained exactly two starred lines. A follow-up diagnostic read the previous execution record. The run verifies the behavior on that input.
+
+The production browser fixture measured 3.621 seconds for a seven-file ingestion, 1.862 seconds for a 123,393-byte upload, 619 ms for two analytics operations and 211 ms for a scoped answer. The initial JavaScript entry measured 248.17 kB minified and 75.84 kB gzipped. These measurements used deterministic providers. [Final browser captures](DEMO_GUIDE.md#screenshots)
+
 ## Reproduce locally
 
 From the repository root, use the existing `.env`. A new installation needs the Gemini API key in `.env`.

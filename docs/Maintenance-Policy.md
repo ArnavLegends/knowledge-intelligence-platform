@@ -1,12 +1,7 @@
-# KIP v2.0.0 — Maintenance Policy (Feature Freeze)
+# KIP maintenance policy
 
-Following `v2.0.0`, KIP enters a **long-term feature freeze**.
+Stable v2.0.0 publication begins KIP's feature freeze. The maintained scope is security fixes, critical bug fixes, provider compatibility, dependency maintenance, reproducibility corrections and necessary documentation updates.
 
-## Permitted Maintenance
-- Critical security patches and dependency compatibility updates.
-- Provider SDK/model identifier compatibility fixes.
-- Data-integrity and deployment recovery fixes.
+Preserve workspace boundaries, migration and recovery behavior, and frozen research artifacts. Record the verification setup and any limits on a fix. Run deterministic regression checks on maintained paths, and record live-provider or hardware-specific checks separately where applicable.
 
-## Deferred (Out of Scope)
-- Multi-agent networks, GraphRAG, MCP servers, live web search, heavy OCR, or frontend framework migration.
-
+[Project direction](Product-Roadmap.md) · [Release checklist](Final-Release-Plan.md) · [Implementation tracker](IMPLEMENTATION_TRACKER.md)

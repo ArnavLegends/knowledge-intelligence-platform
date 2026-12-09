@@ -1,11 +1,21 @@
-# KIP v2.0 — Technical Case Study
+# KIP v2.0 technical case study
 
-## 1. Problem & Evolution
-Knowledge Intelligence Platform (KIP) evolved from a single-step document RAG service (`v1.0`–`v1.4`) into a bounded, evidence-grounded **Agentic Knowledge Intelligence Platform (`v2.0.0`)** (*Retrieve. Reason. Verify. Deliver.*).
+KIP grew from a retrieved-passage answer pipeline into a workspace-aware system for questions, comparisons and calculations. The central challenge was making the scope of each answer visible and actionable when source availability changes.
 
-## 2. Key Architectural Decisions
-- **Bounded Single-Agent Orchestration over Multi-Agent Swarms:** `AgentOrchestrator` uses a deterministic state machine (`INITIALIZE -> SELECT_ACTION -> VALIDATE_ACTION -> EXECUTE_TOOL -> UPDATE_EVIDENCE -> SYNTHESIZE -> VALIDATE_OUTPUT`) with strict resource budgets (`AgentBudget`), avoiding multi-agent coordination overhead and unbounded loops.
-- **Deterministic Structured-Data Analytics:** `StructuredDataEngine` (`pandas` + read-only `openpyxl`) executes allowlisted operations (`inspect_dataset`, `aggregate_data`, `group_by`, `filter_records`, `correlation_analysis`) without ever executing model-generated code or spreadsheet formulas.
-- **Negative & Neutral Retrieval Findings Preserved:** Historical v1.2 experiments (reranking, hybrid BM25+dense, sentence-boundary chunking, context optimization) failed preregistered targets; dense whole-document retrieval remains the production default.
-- **Security & Isolation:** Workspace token hashing, constant-time verification, fail-closed tenant boundaries, bounded `ThreadPoolExecutor` admission control (`ExecutorOverloadedError` -> HTTP 503), and citation validation (`[unsupported-ref: E#]`).
+## From top-k relevance to corpus coverage
 
+A top-k search can answer a question with one good source. Ranking a library requires evidence for every candidate or an explicit provisional result. KIP now routes these tasks along distinct execution paths. Corpus workflows use prepared outlines with source locators and allocate retrieval work to gaps. On a 20-document deterministic fixture, this changed six unique cited documents with six vector searches to twenty with none. Wall time increased from 1.85 to 2.89 ms while the fixture performed broader coverage work. The test exercises scheduling, evidence assembly and citation linkage. [Benchmark details](Benchmarking.md)
+
+## Durable sources and independent analytics
+
+The original search index alone could not support replacement, recovery or reproducible calculations. SQLite now records job and generation state and documents retain source bytes. An upload can publish a new index generation only after staging succeeds. Job leases, provider quota reservations and embedding checkpoints reduce repeated work after recoverable interruptions. Analytics reads the retained source with typed operations, so a dataset can be useful while its vectors wait for quota.
+
+## Scope, generations and conversation history
+
+Persistent conversation references coexist with a live inventory. Follow-ups can use valid prior findings, reopen current evidence, or explain a historical decision without broadening an explicit scope. Source deletion changes what can be verified today. Earlier generated text remains in the history under the retention policy. [Deletion and retention](Architecture.md#workspace-lifecycle-and-deletion)
+
+## Deployment and research boundaries
+
+The application retains FastAPI, SQLite and bounded in-process execution. Its React client exposes state that used to be implicit, including citations, ingestion progress and coverage. A single-host installation provides durable storage without requiring separate orchestration services. A two-thousand-document lexical test and small labeled local-versus-remote embedding study quantify specific trade-offs. Full vector ingestion at that corpus size and generalization to a new benchmark remain open.
+
+The retained v1.2 research contains five neutral or negative adoption results. The current product uses targeted lexical evidence to solve exact identifier lookup. That design decision does not convert the earlier generic fusion experiment into a positive result. [Historical research synthesis](evaluation/v1.2_research_synthesis.md)

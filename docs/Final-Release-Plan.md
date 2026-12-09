@@ -1,56 +1,20 @@
-# KIP v2.0.0 — Final Release Plan
+# KIP v2.0.0 release checklist
 
-**Product Identity:** Knowledge Intelligence Platform (KIP) — *Retrieve. Reason. Verify. Deliver.*
-**Target Release:** `v2.0.0` (Final Flagship Release before long-term feature freeze)
-**Active Branch:** `release/kip-v2.0`
-**Verified Baseline:** `v1.4.0` (`cdf3067`) — 457 tests passing, Ruff lint & format clean (174 files).
+The release branch is `release/kip-v2.0`, and the target is `v2.0.0`. The v1.4.0 engineering baseline was `cdf3067`. The [engineering history](PROJECT_HISTORY.md) records work that followed. The [implementation tracker](IMPLEMENTATION_TRACKER.md) is the evidence and release-closure record.
 
----
+## Stabilization scope
 
-## 1. Verified Current State (v1.4.0 Baseline)
+- Route implicit corpus ranking and distinguish response length from execution diagnostics.
+- Continue a stored conversation when authorized corpus membership or generations change.
+- Report task status, evidence coverage and citation validity independently.
+- Provide immediate single and bulk deletion confirmation and functional workspace access menus.
+- Preserve pending ingestion, quota recovery, source versions and durable data. Confirm the active local profile.
+- Refresh current documentation while retaining historical research, original artifacts and negative results.
 
-- **Security & Auth:** Server-side workspace provisioning (`POST /api/v1/workspaces`), SHA-256 hashed workspace tokens, constant-time verification, immediate revocation, disabled-by-default direct LLM generation endpoint, RAG prompt-injection hardening.
-- **Persistence & Lifecycle:** SQLite workspace registry, SQLite document metadata & version tracking, atomic fsync-safe raw document storage, lifecycle-aware RAG filtering (active-doc-only), on-demand reindexing, filename validation.
-- **Runtime & Caching:** Bounded `ThreadPoolExecutor` (`app.core.async_executor`), wall-clock timeout -> HTTP 504, `EmbeddingCache` + `SearchCache` (TTL + workspace/doc eviction).
-- **Evaluation:** Frozen dense baseline (80 cases, 50 docs; MRR 0.7623) and metric auditor (`evaluation/validate_benchmark_metrics.py`).
+## Acceptance and publication
 
-## 2. Final v2.0.0 Product Scope
+Verify the full deterministic backend and production-browser checks, and validate the frozen benchmark artifacts, docs links and deployment configuration. Record isolated live Gemini and Docker checks independently. Review the final tree for unintended files and private data. Coverage and capability claims must match the recorded evidence.
 
-Transform KIP from single-step document RAG into a bounded, evidence-grounded **Agentic Knowledge Intelligence Platform** supporting:
-- Standard grounded document Q&A (preserved).
-- Bounded autonomous agentic knowledge research with dynamic internal tool selection.
-- Adaptive and document-scoped retrieval.
-- Multi-document comparison and identification of contradictory evidence.
-- Structured research briefs with evidence provenance and citation validation.
-- Sanitized execution traces and reproducible evaluation.
-- Reliable, secure workspace operations and coherent Streamlit UX.
+Publish through the reviewed release branch and pull request under repository protections. The stable tag belongs on the integrated release commit. Preserve existing history and immutable tags. Record the actual branch, checks, pull request, tag and release state in the tracker. An open cross-workspace defect, broken primary path, lifecycle corruption or required failing test blocks stable publication.
 
-## 3. Four Implementation Batches
-
-| Batch | Focus | Status |
-|-------|-------|--------|
-| **Batch A** | Strategic Reconciliation & Foundation Stabilization (Auth integration, Persistence/Deployment, Concurrency/Timeouts, Isolation/Security, Evidence Foundation) | In Progress |
-| **Batch B** | Bounded Agentic Engine, Internal Tools, Multi-Doc Comparison, Contradiction Detection & Structured Briefs | Planned |
-| **Batch C** | Frontend Agent Studio UX, Sanitized Execution Traces, Citation Validation UI & Workspace Polish | Planned |
-| **Batch D** | End-to-End Evaluation, Operational Profiling, Documentation Freeze & v2.0.0 Release Packaging | Planned |
-
-## 4. Architecture Decisions
-
-- **Retained Stack:** FastAPI, Streamlit, Pydantic, Gemini/OpenAI adapters, Qdrant/Chroma, SQLite, in-process `ThreadPoolExecutor` and `LRUCache`, GitHub Actions CI.
-- **No New Heavy Dependencies:** No LangGraph, Google ADK, OpenAI Agents SDK, Redis, Celery, or Kubernetes.
-- **Single-Process Concurrency Model:** Process-local `ThreadPoolExecutor` with bounded admission control and per-workspace mutation locks (explicitly documented as single-process).
-- **Free-Tier Compatibility:** Local durable deployment supported; cloud deployment (Render free tier) explicitly documented as ephemeral-filesystem-limited unless external persistent storage is approved.
-
-## 5. Release-Critical vs. Optional Requirements & Non-Goals
-
-- **Release-Critical:** Full frontend-to-backend workspace auth contract; fail-closed tenant isolation; bounded concurrency & timeouts; evidence-grounded agentic research with citation validation; 100% passing test suite & Ruff checks.
-- **Optional:** Live cloud deployment validation on Render/Streamlit Cloud (subject to free-tier ephemeral constraints).
-- **Explicit Non-Goals:** General-purpose ChatGPT clone, persistent cross-session conversational memory, MCP, live web search, knowledge graphs, OCR, multimodal AI, multi-agent swarms.
-
-## 6. Acceptance Criteria & Feature-Freeze Policy
-
-- All existing 457+ tests plus new integration/unit tests pass without weakening assertions.
-- `ruff check .` and `ruff format --check .` pass with zero errors.
-- Historical benchmark datasets and `evaluation/validate_benchmark_metrics.py` pass without modification.
-- Upon v2.0.0 completion, the repository enters a long-term feature freeze (security/bugfix patches only).
-
+Post-release work follows the [maintenance policy](Maintenance-Policy.md). [Historical v2.0 batch plan](https://github.com/ArnavLegends/knowledge-intelligence-platform/blob/69ed769/docs/Final-Release-Plan.md)

@@ -1,384 +1,52 @@
-# Benchmarking & Evaluation
+# KIP research and engineering evaluation
 
-**Document Version:** 3.0
-**Project Version:** v1.3.0
-**Status:** Active — Benchmark Suite & Metric Auditor Established
+## Frozen retrieval research
 
----
+The v1.2 study compared candidate treatments against labeled document retrieval datasets. **MRR** averages the reciprocal rank of the first relevant result, with a miss contributing zero. **Hit@k** measures the fraction of queries with at least one relevant result in the first `k` positions. The expanded dense control used Gemini Embedding 2 (768 dimensions) and Qdrant, with fixed 1,000-character chunks, 200-character overlap and top-5 retrieval. It contained 50 documents and 80 labeled cases. [Dataset](../benchmarks/kip_v1_2_expanded_benchmark.json) · [Frozen control](../benchmarks/kip_v1_2_expanded_baseline_20261014_112147.json)
 
-# Purpose
+| Treatment | MRR | Historical outcome |
+| --- | ---: | --- |
+| Expanded dense control | 0.7623 | Hit@1 0.6875, Hit@3 0.8375 and Hit@5 0.8750. Retrieval P95 was 643.0 ms, and a long upstream timeout/retry materially raised the mean. |
+| Cross-encoder reranker | 0.7762 | Failed the adoption target and latency guardrail. End-to-end P95 was 1,691.5 ms. |
+| BM25+dense RRF | 0.7094 | Lower MRR than the expanded dense control. |
+| Sentence-boundary chunking | 0.7471 | Lower MRR than the expanded dense control. |
+| Context optimization | 0.7542 | Reduced admitted context but lost retrieval coverage under the original criteria. |
 
-This document defines the benchmarking and evaluation methodology for the Knowledge Intelligence Platform.
+The separate asymmetric input-formatting pilot used 18 documents and 25 cases. Its formatted and raw text runs tied at 0.9133 MRR. Its scores are comparable within the pilot. The five candidate treatments retained the dense research baseline. [Experiment tables and criteria](evaluation/v1.2_research_synthesis.md) · [Formatting pilot](evaluation/v1.2_formatting_experiment.md) · [Results and scripts](../benchmarks)
 
-> **Evaluation & Benchmark Status (v1.3.0):**
-> The full test suite contains 397 automated tests (100% passing across ingestion, chunking, providers, vector stores, API endpoints, multi-tenancy, in-memory caching, executor offloading, timeouts, and evaluation).
-> In v1.2, the evaluation infrastructure was expanded to a 50-document corpus (`benchmarks/corpus_v1_2_expanded/`) and 80-case benchmark (`benchmarks/kip_v1_2_expanded_benchmark.json`) covering six query categories (`exact_terminology`, `paraphrase`, `hard_negative`, `multi_concept`, `boundary_handling`, `cross_document`).
-> The frozen dense whole-document baseline recorded: **MRR: 0.7623**, **Hit@1: 0.6875**, **Hit@3: 0.8375**, **Hit@5: 0.8750**, P95 retrieval latency: 643.0 ms.
-> Experimental populations were kept strictly distinct:
-> - **Input-Formatting Pilot** (18 docs, 25 labelled cases): Evaluated asymmetric prompt prefixes; neutral MRR change (0.9133 vs 0.9133 control; mean retrieval latency 536.5 ms, P95 retrieval: 593.1 ms).
-> - **Expanded Benchmark Treatments** (50 docs, 80 labelled cases): Evaluated four treatments against the frozen control baseline: cross-encoder reranking (MRR 0.7762, end-to-end P95 latency 1,691.5 ms; +1,048.5 ms overhead), hybrid BM25+dense RRF (MRR 0.7094, end-to-end P95 latency 618.9 ms), sentence-boundary chunking (MRR 0.7471, retrieval P95 latency 618.6 ms), and context optimization (MRR 0.7542, optimization-stage P95 latency 0.042 ms, E2E ~643.1 ms). All four expanded treatments failed preregistered adoption targets (MRR ≥ 0.8200) or safety invariants (MRR range 0.7094–0.7762 applies strictly to these four treatments); dense whole-document retrieval remains the production default.
-> Metric integrity is verified mechanically by `evaluation/validate_benchmark_metrics.py`. Realistic multi-user load testing remains deferred to the ~50–60% development checkpoint (v1.7).
+The preregistered work, frozen results, negative findings, and [unpublished paper materials](../paper/README.md) remain in the repository. The [independent-corpus protocol](evaluation/v1.5_generalization_protocol.md) is a draft without recorded results.
 
-Once fully scaled, benchmarking will provide objective evidence regarding the system's quality, performance, reliability, scalability, and retrieval effectiveness. Every major release should be accompanied by benchmark results to validate improvements and identify regressions.
+Run the offline auditor from the root:
 
-The evaluation framework ensures that architectural and implementation decisions are supported by measurable data rather than subjective observations.
+```text
+python -m evaluation.validate_benchmark_metrics
+```
 
----
+The auditor verifies recorded metrics for seven frozen artifacts. It performs a reproducibility check over retained results without calling a provider.
 
-# Benchmarking Philosophy
+## v2.0 engineering workloads
 
-Engineering decisions should be guided by empirical evidence.
+The runs below characterize specific implementation behavior under controlled conditions. Times are wall-clock measurements for those fixtures. They do not extrapolate to production-scale corpus quality, concurrency or all hardware.
 
-Every significant feature, optimization, or architectural modification should be evaluated through reproducible experiments.
+| Experiment | Conditions | Observed result |
+| --- | --- | --- |
+| Exact identifier passage index | 2,000 synthetic documents, 200,000 passages, SQLite lexical index, 11 labeled identifier queries | All 11 expected documents found. Index build 40.491 s, 84,111,360 bytes on disk. First lookup 12.126 ms, median for next ten 6.888 ms. |
+| Corpus coverage and continuation | 6/20/48-document deterministic fixtures, per-document vector lookup compared with indexed outlines | Initial unique citation counts changed from 6/6/6 to 6/20/20. Outline-ready paths performed zero per-document vector searches. Continuing the 48-document fixture cited 20 additional distinct documents. |
+| Embedding request reuse | Duplicate-heavy scripted embeddings, cold and warm cache | Ten duplicate-heavy inputs used one outbound batch call cold and zero warm. A separate workspace computes its own embeddings. |
+| Checkpoint recovery | Scripted provider quota interruption and new worker against the same SQLite state | One successful result was reused after restart. One additional call completed the remaining unique input after two pre-interruption calls. |
+| Pending ingestion and analytics | Windows and in-memory Chroma with deterministic embeddings, one CSV with 1,000,000 rows and 80,000,022 bytes | A simulated quota pause left the retained CSV available to analytics. Analytics took 0.028 s over the first 20,000 rows and disclosed the bound. Resume and publication took 2.407 s for 724 chunks. Peak process RSS was 205.6 MiB. |
+| Mixed-format provenance | Small labeled synthetic corpus; local lexical retrieval, Poppler and portable Tesseract in the OCR run | Eight cases without OCR and nine with OCR. MRR and Recall@5 were 1.00 in both runs. Ten source references were verified in the OCR run. |
+| Browser integration | Earlier production React build, Chromium and isolated SQLite/Chroma with scripted providers | A seven-file batch took 3.621 s, a 123,393-byte upload took 1.881 s, two dataset operations took 614 ms and a scoped question took 168 ms. The timings include browser and job polling overhead. |
+| Frontend entry JavaScript | Vite 6.4.6 builds of the previous release commit and the intelligence/scalability milestone | Entry fell from 1,142.71 to 237.65 kB minified, and from 331.36 to 73.19 kB gzip. Lazy Mermaid chunks still triggered large-chunk warnings. |
 
-The benchmarking process emphasizes:
+Outlines lowered the six-document scripted fixture's processing time from 4.27 to 2.45 ms. The 20- and 48-document cases did more coverage work, increasing fixture time from 1.85 to 2.89 ms and from 2.12 to 5.00 ms. Unique citations, search calls and execution time measure the scripted workflow. They leave natural-language claim evaluation open. The lexical scale fixture exercises SQLite, without vector ingestion at those counts. [Tracker measurements](IMPLEMENTATION_TRACKER.md#measured-results) · [Passage scale runner](../evaluation/run_passage_scale.py) · [Mixed-format evaluation](../evaluation/MIXED_FORMAT_RETRIEVAL.md)
 
-- Reproducibility
-- Transparency
-- Objective measurement
-- Fair comparison
-- Continuous improvement
-- Version-to-version comparison
-- Quantitative evaluation
+## Local versus remote embeddings
 
-Benchmarks should be repeatable under comparable conditions and documented alongside implementation changes.
+The small comparison used 14 synthetic passages and 18 labeled English, Spanish, French and Hindi queries. Quantized BGE achieved 0.7423 overall MRR and 0.9167 English MRR, dropping to 0.1322 for cross-language queries. Gemini Embedding 2 achieved 1.0000 on this set with two live calls. Timings excluded vector writes.
 
----
+BGE on Windows 11 with a Core i3-10105 used two inference threads. First-batch time was 0.948 s, warm rate was 40.32 passages/s, and warm query p50/p95 were 13.48/19.18 ms. Peak process memory was 160.1 MiB. The Ryzen 3 5300U target remains unmeasured. [Benchmark, model revision and repro commands](../evaluation/LOCAL_EMBEDDINGS.md)
 
-# Objectives
+## Release verification
 
-The benchmarking framework aims to:
-
-- Measure retrieval quality.
-- Measure response quality.
-- Evaluate system latency.
-- Measure resource utilization.
-- Compare alternative implementations.
-- Detect regressions.
-- Validate architectural improvements.
-- Support research experiments.
-
----
-
-# Evaluation Categories
-
-## Retrieval Evaluation
-
-Measures the effectiveness of the retrieval subsystem.
-
-Metrics include:
-
-- Recall
-- Precision
-- Context Recall
-- Context Precision
-- MRR (Mean Reciprocal Rank)
-- Hit Rate
-- Retrieval Latency
-
----
-
-## Generation Evaluation
-
-Measures language model response quality.
-
-Metrics include:
-
-- Answer Relevancy
-- Faithfulness
-- Correctness
-- Completeness
-- Coherence
-- Hallucination Rate
-
----
-
-## End-to-End Evaluation
-
-Measures complete system behavior.
-
-Metrics include:
-
-- User Query Success Rate
-- End-to-End Latency
-- Response Consistency
-- Error Rate
-- Throughput
-
----
-
-## System Evaluation
-
-Measures engineering performance.
-
-Metrics include:
-
-- CPU Usage
-- Memory Usage
-- Storage Consumption
-- API Latency
-- Concurrent Request Handling
-
----
-
-## User Experience Evaluation
-
-Measures usability characteristics.
-
-Metrics include:
-
-- Response Time
-- Interface Responsiveness
-- Upload Success Rate
-- Query Success Rate
-- Error Recovery
-
----
-
-# Benchmark Metrics
-
-| Metric | Description | Current Harness Support |
-|---------|-------------|-------------------------|
-| Hit Rate | Whether at least one expected document was retrieved | Implemented (`evaluation/runner.py`) |
-| Mean Reciprocal Rank (MRR) | Reciprocal rank of the first relevant document hit | Implemented (`evaluation/runner.py`) |
-| Keyword Coverage | Fraction of expected keywords found in the generated answer | Implemented (`evaluation/runner.py`) |
-| Retrieval Latency | Duration of vector search query in milliseconds | Implemented (`evaluation/runner.py`) |
-| Generation Latency | Duration of LLM answer generation in milliseconds | Implemented (`evaluation/runner.py`) |
-| Total Latency | End-to-end execution latency in milliseconds | Implemented (`evaluation/runner.py`) |
-| Exact Match | Strict mechanical match against reference answer | Implemented (`evaluation/models.py`) |
-| Provenance Accuracy | Verification that returned source citations contain ground-truth document IDs | Implemented (`evaluation/runner.py`) |
-| Faithfulness | Degree to which responses are supported by retrieved context | Conditional (requires LLM judge) |
-| Answer Relevancy | Alignment between the answer and the user's query | Conditional (requires LLM judge) |
-| Hallucination Rate | Frequency of unsupported information | Conditional (requires LLM judge) |
-| Throughput | Requests processed per second under sustained load | Planned (v1.7 workload validation) |
-| Memory Usage | Runtime memory consumption | Planned (v1.7 workload validation) |
-| CPU Utilization | Processor usage during execution | Planned (v1.7 workload validation) |
-| Storage Usage | Disk space consumed by datasets and indexes | Planned (v1.7 workload validation) |
-
-Whenever practical, benchmark results should include averages, standard deviations, confidence intervals, and sample sizes.
-
----
-
-# Benchmark Methodology
-
-Every benchmark should follow a standardized methodology.
-
-## Step 1 — Define Objective
-
-Identify the component or capability being evaluated.
-
-Examples include:
-
-- Retrieval quality
-- Embedding comparison
-- Prompt optimization
-- Memory effectiveness
-- Agent performance
-
----
-
-## Step 2 — Select Dataset
-
-Choose representative datasets.
-
-Examples include:
-
-- Internal datasets
-- Public benchmark datasets
-- Domain-specific corpora
-
----
-
-## Step 3 — Configure Environment
-
-Record:
-
-- Hardware
-- Operating system
-- Python version
-- Dependency versions
-- Model versions
-- Database versions
-
----
-
-## Step 4 — Execute Experiments
-
-Run multiple trials under identical conditions.
-
-Record:
-
-- Execution time
-- Resource utilization
-- Output quality
-- Errors
-- Logs
-
----
-
-## Step 5 — Analyze Results
-
-Compute:
-
-- Mean
-- Median
-- Standard deviation
-- Confidence intervals
-- Comparative improvements
-
----
-
-## Step 6 — Publish Results
-
-Every benchmark should include:
-
-- Dataset
-- Configuration
-- Raw measurements
-- Statistical summary
-- Conclusions
-
----
-
-# Experiment Template
-
-Every experiment should follow a consistent structure.
-
-## Experiment ID
-
-Unique identifier.
-
-Example:
-
-EXP-001
-
----
-
-## Objective
-
-Brief description of the experiment.
-
----
-
-## Hypothesis
-
-Expected outcome.
-
----
-
-## Dataset
-
-Datasets used.
-
----
-
-## Configuration
-
-Hardware
-
-Software
-
-Models
-
-Parameters
-
----
-
-## Metrics
-
-Metrics collected.
-
----
-
-## Results
-
-Raw measurements.
-
----
-
-## Analysis
-
-Interpretation of results.
-
----
-
-## Conclusion
-
-Summary of findings.
-
----
-
-## Future Work
-
-Recommended follow-up experiments.
-
----
-
-# Version Benchmarking
-
-Every release should include benchmark comparisons against previous versions.
-
-| Version | Retrieval Strategy | Latency | Faithfulness / Retrieval Metrics | Status |
-|----------|-------------------|----------|----------------------------------|--------|
-| v0.3 | Dense (ChromaDB + OpenAI) | — | — | Baseline Foundation |
-| v1.0 | Dense (ChromaDB + OpenAI) | Baseline | Mechanical Baseline (Hit Rate, MRR, Keyword Coverage) | ✅ Verified (`evaluation/runner.py`) |
-| v1.1 | Dense (Qdrant Cloud + Gemini) | Baseline | Multi-Tenant Isolation & Live Baseline Verified | ✅ Verified (Cloud & Local) |
-| v1.2 (Pilot) | Asymmetric Input Formatting (18 docs, 25 cases) | 536.5 ms Mean (593.1 ms P95 retrieval) | Neutral on MRR (0.9133 vs 0.9133 control); raw text retained | ✅ Completed — Neutral |
-| v1.2 (Expanded) | Dense Baseline vs 4 Candidate Treatments (50 docs, 80 cases) | 643.0 ms P95 baseline (retrieval) | Baseline MRR 0.7623. Four treatments failed targets (MRR 0.7094–0.7762); Dense Retained | ✅ Completed — Candidates Rejected |
-| v1.3 | Dense Whole-Doc + In-Memory LRU Caching & Thread Offloading | ~0.03 ms cache hit / 504 timeout bounds | Retrieval Correctness & Concurrency Safety Verified | ✅ Completed (397 tests passing) |
-| v1.4 | Dense Whole-Doc + Workspace-Safe Document Operations | Monitored | Workspace Isolation & Provenance Bounds | 📅 Proposed |
-| v1.5 | Retrieval Generalization on 2nd Independent Corpus | Evaluated | Grounding, Citation Correctness, Cross-Doc | 📅 Proposed |
-| v1.6 | Evidence-Grounded Knowledge Workflows | Workflow latency | Multi-Document Comparison Verification | 📅 Proposed |
-| v1.7 | Operational Validation & Realistic Workload Testing | P95/P99 latency under concurrency | Sustained Load, Cold Starts, Resource Bounds | 📅 Proposed (~50–60% checkpoint) |
-| v1.8 | Reproducible Release & Technical Case Study | Release benchmark profile | Complete Evaluation Reproducibility | 📅 Proposed |
-| v2.0+ | Need-Justified Memory, Tools, Agents, Multimodal | Conditional | Governed by Strategic Guardrails | 🔒 Conditional |
-
-Historical benchmark data should never be deleted. Once established, newer results should be appended to preserve longitudinal comparisons.
-
----
-
-# Evaluation Tools
-
-### Current Implementation (v1.3.0)
-
-- **Custom Evaluation Harness (`evaluation/runner.py`, `evaluation/models.py`):** Self-contained evaluation engine measuring RAG retrieval hit rates, Mean Reciprocal Rank (MRR), keyword coverage, and stage latencies without external cloud dependencies.
-- **Automated Metric Auditor (`evaluation/validate_benchmark_metrics.py`):** Standalone verification script ensuring mathematically correct MRR and Hit@K calculations and cross-checking raw result artifacts against synthesis reports.
-- **Benchmark Suites:**
-  - 18-doc / 25-case formatting pilot dataset (`benchmarks/kip_v1_2_benchmark.json`).
-  - 50-doc / 80-case expanded retrieval benchmark across six query categories (`benchmarks/kip_v1_2_expanded_benchmark.json`, corpus in `benchmarks/corpus_v1_2_expanded/`).
-- **Automated Pytest Suite:** 397 unit, integration, and performance tests asserting component-level correctness across ingestion, caching, concurrency, vector stores, API routes, and multitenancy.
-- **Latency Telemetry & Cache Observers:** Integrated execution timers and cache hit/miss/eviction counters in backend services.
-
----
-
-# Reporting Guidelines
-
-Benchmark reports should include:
-
-- Objective
-- Configuration
-- Dataset
-- Methodology
-- Metrics
-- Visualizations
-- Statistical summary
-- Conclusions
-
-Whenever practical, benchmark reports should include tables, charts, and reproducible scripts.
-
----
-
-# Document Governance
-
-| Item | Value |
-|------|-------|
-| Document Owner | Project Maintainer |
-| Project | Knowledge Intelligence Platform |
-| Document Version | 3.0 |
-| Project Version | v1.3.0 |
-| Status | Active — Benchmark Suite & Metric Auditor Established |
-| Last Reviewed | 2026-10-15 |
-
-## Review Policy
-
-This document should be reviewed whenever new evaluation methodologies, metrics, benchmark datasets, or experimental frameworks are introduced. Changes should preserve comparability with historical benchmark results and maintain reproducibility across project versions.
+Backend regression, Ruff, the historical auditor, frontend typecheck, lint, build, and the production frontend's browser suite are the deterministic release gate. Live Gemini smoke and Docker are separate environment-dependent checks. [Current acceptance record](CURRENT_STATUS.md#release-verification)

@@ -1,16 +1,22 @@
-# Release Notes — KIP v2.0.0 (Release Candidate)
+# KIP v2.0.0 release notes
 
-**Target Version:** `2.0.0` (recommended `v2.0.0-rc.1` until live-provider smoke test is executed by maintainer)
-**Branch:** `release/kip-v2.0`
+**Target version** `v2.0.0` · **Release branch** `release/kip-v2.0`
 
-## Major Changes Since v1.4.0
-- **Bounded Agentic Intelligence (`POST /api/v1/agents/run`):** Single-agent state machine with 5 workflow modes (`agentic_research`, `multi_doc_comparison`, `contradiction_analysis`, `evidence_brief`, `document_summary`), 3 execution profiles (`quick`, `intelligent`, `deep_research`), and sanitized execution traces.
-- **Multi-Format Ingestion:** Added `CSV`, `TSV`, `XLSX` (read-only/data-only), `PPTX`, and `JSON` parsers.
-- **Deterministic Structured-Data Analytics:** `StructuredDataEngine` integrated into `AgentToolRegistry` (`inspect_dataset`, `aggregate_data`, `group_by`).
-- **Adaptive Response Blocks:** Validated `ResponseBlock` union including `ChartBlock` and `DiagramBlock` (deterministic Mermaid).
-- **Security & Concurrency:** Frontend-to-backend `X-KIP-Workspace-Token` integration, bounded executor admission control (`ExecutorOverloadedError` -> 503), and `[unsupported-ref: E#]` citation validation.
+These notes describe the release branch. The [implementation tracker](IMPLEMENTATION_TRACKER.md) records final acceptance and publication.
 
-## Known Limitations
-- Render free-tier filesystem is ephemeral for SQLite/raw files; local deployment is the durable reference configuration.
-- Live-provider E2E smoke test is pending maintainer credentials.
+## What changed
 
+- React replaces Streamlit as the reference client, with persistent conversations, Agent Studio, Data Intelligence, a document library and workspace settings. Streamlit remains a legacy client.
+- Knowledge Chat recognizes informal corpus requests and tracks ranking coverage, evidence, historical explanations and answer-format constraints. New turns resolve the authorized corpus and keep explicit scope restrictions.
+- The library supports persistent multi-file ingestion, quota and restart recovery, and confirmed single or bulk deletion with per-item results. Workspace menus provide access controls, including recovery, renaming and disconnect.
+- Document metadata and raw versions remain available through local restart. Staged publication guards replacements. Outlines, lexical passages and citations identify document versions and locations.
+- Data Intelligence computes from structured files through typed operations, including available sources awaiting embeddings. Optional local CPU embeddings are available alongside Gemini and OpenAI.
+- Effective storage profiles, source limits, deployment requirements and benchmark boundaries are documented in the repository.
+
+## Upgrading
+
+Keep the workspace SQLite database, retained source storage and Chroma directory or compatible remote index. If changing the embedding model or provider, choose an appropriate new collection and reindex retained sources. [Startup and migration instructions](deployment.md)
+
+## Verification and limits
+
+See the [acceptance record](CURRENT_STATUS.md#release-verification) for deterministic, live-provider and container results. The [historical audit](Benchmarking.md#frozen-retrieval-research) preserves all seven v1.2 result artifacts. Full extended-capacity vector ingestion, general-purpose semantic citation validation and independent-corpus generalization remain outside current evidence. The post-release project follows its [maintenance policy](Maintenance-Policy.md).

@@ -1,21 +1,18 @@
 # KIP v2.0 frontend architecture
 
-React, TypeScript, Vite and Tailwind provide the shell and design tokens. TanStack Query scopes document, dataset and history queries to the authenticated workspace. Recharts consumes deterministic calculation records. Mermaid renders bounded graphs in strict mode, and Markdown supports GFM and KaTeX with untrusted HTML disabled.
+The primary client is React and TypeScript built with Vite, Tailwind styles and TanStack Query. Recharts and Mermaid render typed charts and diagrams. The production bundle runs from FastAPI on the same origin. A Vite proxy targets loopback FastAPI in development.
 
 | Area | Implementation |
-|---|---|
-| Application shell, desktop and mobile navigation, onboarding, system settings | `frontend-web/src/app/App.tsx` |
-| Overview activity chart, metrics, recent documents and quick actions | `frontend-web/src/features/Overview.tsx` |
-| Chat, agent, analytics and library screens | `frontend-web/src/features/` |
-| Shared controls, document scope, citation dialog and response blocks | `frontend-web/src/components/` |
-| API client, session restore, workspace selection | `frontend-web/src/services/` |
-| API contracts and light/dark theme tokens | `frontend-web/src/types/api.ts`, `frontend-web/src/styles/index.css` |
-| Production build and same-origin serving | `docker/Dockerfile`, `backend/app/main.py`, `render.yaml` |
+| --- | --- |
+| Application shell, onboarding, settings and workspace menus | [App.tsx](../frontend-web/src/app/App.tsx) and [WorkspaceControls.tsx](../frontend-web/src/components/WorkspaceControls.tsx) |
+| Stable routes and browser history | [navigation.ts](../frontend-web/src/app/navigation.ts) |
+| Product screens | [Overview, Chat, Agent Studio, Data Intelligence and Library](../frontend-web/src/features) |
+| Shared provenance and response rendering | [UI components](../frontend-web/src/components) and [response blocks](../frontend-web/src/components/ResponseBlockRenderer.tsx) |
+| API, authorization and persistent job control | [Services](../frontend-web/src/services) and [typed API contracts](../frontend-web/src/types/api.ts) |
+| Responsive layout and semantic themes | [Styles](../frontend-web/src/styles/index.css) |
 
-The browser keeps an opaque, HTTP-only session cookie and stores only the selected workspace ID in local storage. The server checks a workspace grant on each request. The original workspace token API remains available. Existing browser token records migrate after successful credential validation. Workspace switches unmount the previous screen, cancel its requests and remove its query data.
+Browser navigation and draft state preserve the selected workspace and conversation across refresh. React uses same-origin HTTP-only session grants for workspace access and scopes data queries by workspace. A reconnect is required when access is invalid or revoked. Transient server failures can be retried without clearing the session. Workspace recovery is controlled from Settings and the workspace menus.
 
-Conversation and agent report history is bounded and stored in the workspace SQLite database. Agent citations reference evidence actually passed into synthesis. The passage inspector helps the reader compare the cited text with the claim.
+Knowledge Chat restores and searches paginated conversations, reconciles explicit document selections, streams real processing phases and renders the validated final turn with evidence and coverage. Source inspection uses readable names and locators. Document Library tracks stable IDs across pages and filters. A visible confirmation precedes deletion, with pending state and individual failure handling when deleting multiple files. Status and Settings surface queue and storage issues with the effective deployed profile.
 
-Development forwards `/api` and `/health` through Vite. In the production layout, FastAPI serves the built site and API on one origin. [Deployment guide](deployment.md)
-
-The design refresh draws on the supplied desktop, storyboard and mobile concepts. The overview uses the latest index dates available for current documents. Chat shows source filenames beside answers. Analytics puts dataset and worksheet controls beside the calculation area, and mobile presents the six destinations in a bottom navigation bar.
+The [browser acceptance suite](../frontend-web/e2e/workspace.spec.ts) uses the production bundle and an isolated FastAPI backend, SQLite state and Chroma index. Scripted providers exercise integration without a network provider. The [demo guide](DEMO_GUIDE.md) uses synthetic workspace material. The [legacy Streamlit client](deployment.md#legacy-streamlit-client) remains available for older workflows.
