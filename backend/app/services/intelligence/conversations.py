@@ -1,5 +1,6 @@
 """Durable workspace-scoped conversations and feedback."""
 
+import builtins
 import json
 import uuid
 from datetime import UTC, datetime
@@ -133,7 +134,7 @@ class ConversationStore:
 
     def list_summaries(
         self, workspace_id: str, search: str, limit: int, offset: int
-    ) -> tuple[list[ConversationSummary], int | None]:
+    ) -> tuple[builtins.list[ConversationSummary], int | None]:
         query = search.strip().casefold()
         with self._registry.conversation_connection() as conn:
             conn.create_function(
